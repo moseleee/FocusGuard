@@ -1,0 +1,23 @@
+name: selftest
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 自检不需要 GUI，也不需要 Pillow：全部在临时目录里跑，不写用户数据。
+      - name: Run selftest
+        run: python focus_guard.py --selftest
+
+      - name: Compile check
+        run: python -m py_compile focus_guard.py manual.py tools/sync_manual.py
