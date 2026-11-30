@@ -22,7 +22,7 @@ if not defined PY goto NOPY
 "%PY%" -c "import PyInstaller" >nul 2>nul
 if errorlevel 1 goto NODEPS
 
-rem --- keep the in-app manual identical to 使用说明.html ---
+rem --- keep the in-app manual in sync with the HTML source ---
 if exist "tools\sync_manual.py" (
   "%PY%" tools\sync_manual.py
   if errorlevel 1 goto FAIL
