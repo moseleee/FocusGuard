@@ -1,0 +1,3845 @@
+# -*- coding: utf-8 -*-
+"""
+专注看门狗 — 本地专注看门器
+================================================================
+
+一个只看「窗口标题 / 进程名」的专注提醒工具：切到别的软件超过 5 秒，
+屏幕中央弹出置顶提醒，把你拉回学习窗口。
+
+核心能力：
+  1. 纯本地运行：不截屏、不 OCR、不联网、不上传，没有任何遥测。
+  2. 四层判定：自身豁免 -> 聚焦模式 -> 精确白名单 -> 标题/站点内容规则。
+  3. 聚焦模式：锁定某一个窗口，离开它就计分心；目标关闭时暂停并提示。
+  4. 「这一刻算学习」：误判时一键把当前窗口写进 config.json，越用越准。
+  5. 番茄钟（默认关闭）、临时放行、会话标签、我的数据统计、四套主题。
+  6. 日志默认脱敏：只记进程名，窗口标题写成 [标题已隐藏]，适合处理敏感材料。
+
+隐私与能力边界（重要）：
+  只看窗口标题 / 进程名 / 进程完整路径。无法区分同一网站里的「看网课」
+  和「看番剧」——这类误判请用「这一刻算学习」按钮纠正，程序会把规则记住。
+
+运行：
+  图形界面：python focus_guard.py        （Windows 建议 pythonw.exe，无黑框）
+  自检：    python focus_guard.py --selftest
+  限时调试：python focus_guard.py --seconds 30
+
+数据文件（自动生成，均在程序同目录；打包成 EXE 后是 EXE 同目录）：
+  config.json      设置、主题、标签、学到的规则（可手改）
+  focus_log.csv    分心 / 回归事件流水（Excel 可开）
+  sessions.json    「我的数据」里的专注会话记录（可查看 / 编辑 / 删除 / 补录）
+  app.log          运行轨迹（pythonw 无控制台，用文件代替 print）
+  error.log        未捕获异常（启动崩溃看这里）
+"""
+
+import os
+import sys
+import csv
+import json
+import time
+import re
+import copy
+import ctypes
+import ctypes.wintypes as wt
+import datetime
+import shutil
+import threading
+import traceback
+
+import tkinter as tk
+from tkinter import font as tkfont
+from tkinter import messagebox
+from tkinter import ttk
+import tempfile
+import webbrowser
+from html.parser import HTMLParser
+import winsound
+
+try:
+    from manual import MANUAL_HTML, MANUAL_TITLE
+except Exception:            # 说明书模块缺失时软件照常跑，只是说明窗口为空
+    MANUAL_HTML, MANUAL_TITLE = "", "使用说明"
+
+# ==================== 配置区（按需修改） ====================
+
+POLL_INTERVAL = 2            # 轮询间隔（秒）
+DISTRACT_THRESHOLD = 5       # 连续分心多少秒后弹窗
+POMO_FOCUS_MIN = 25          # 番茄钟专注时长（分钟）
+POMO_BREAK_MIN = 5           # 番茄钟休息时长（分钟）
+
+# 学习软件白名单（进程名，小写，带 .exe）
+# 注意：v2 会额外校验「进程完整路径位于可信目录」，防止随便放个同名 exe 蒙混过关。
+WHITELIST_PROCESS = {
+    "winword.exe", "excel.exe", "powerpnt.exe",           # Office
+    "wps.exe", "wpp.exe", "et.exe",                        # WPS
+    "acrobat.exe", "acrord32.exe",                         # Adobe Acrobat / Reader
+    "sumatrapdf.exe",                                      # SumatraPDF
+    "foxitreader.exe", "foxitpdfreader.exe", "foxitedu.exe",  # 福昕
+    "cajviewer.exe",                                       # CAJ / 知网阅读器
+    "zotero.exe", "endnote.exe", "noteexpress.exe",        # 文献管理
+    "obsidian.exe", "typora.exe", "notepad++.exe", "onenote.exe", "yuque.exe",
+    "weread.exe", "kindle.exe", "calibre.exe",             # 微信读书 / Kindle / Calibre
+    "ebook-viewer.exe", "ireader.exe", "notepad.exe",
+}
+
+# 浏览器进程：标题/站点规则只对它们生效（修 v1「任意软件标题写关键词就放行」）
+BROWSER_PROCESS = {
+    "chrome.exe", "msedge.exe", "firefox.exe", "iexplore.exe",
+    "360se.exe", "360chrome.exe", "qqbrowser.exe", "sogouexplorer.exe",
+    "opera.exe", "brave.exe", "vivaldi.exe", "waterfox.exe", "librewolf.exe",
+    "maxthon.exe", "ucbrowser.exe", "quark.exe", "baidubrowser.exe",
+}
+
+# 强学习信号：任意软件标题命中即算学习（看课 / 看书 / 查文献）
+STRONG_LEARN_KEYWORDS = (
+    "知网", "cnki", "万方", "维普", "北大法宝", "pkulaw", "法信", "裁判文书",
+    "westlaw", "lexis", "heinonline", "jstor", "ssrn", "caj",
+    "中国大学mooc", "icourse163", "慕课", "mooc", "学堂在线", "xuetangx",
+    "coursera", "edx", "khan academy", "网易公开课", "公开课",
+    "课件", "讲义", "教材", "参考文献", "电子书", "论文", "法条", "真题",
+)
+
+# 内容信号：命中即算学习（看课看书的泛化判断）
+CONTENT_KEYWORDS = (
+    ".pdf", ".epub", ".mobi", ".caj", ".azw3",
+    "阅读", "读书", "课程", "讲座", "章节", "习题", "笔记", "目录",
+)
+
+# 娱乐信号：仅对浏览器生效，命中且没有强学习信号时优先判分心
+FUN_KEYWORDS = (
+    "推荐", "热播", "番剧", "直播", "首页", "热门", "动态", "首页推荐",
+    "游戏", "娱乐", "八卦", "短视频", " - 哔哩哔哩", "bilibili 首页",
+)
+
+# 章节标题：第X章 / 第X节 / 第X讲
+CHAPTER_RE = re.compile(r"第\s*[0-9一二三四五六七八九十百零〇两]+\s*[章节讲篇回]")
+
+# 内容识别只对这些进程生效：浏览器 + 已知文档/阅读器软件。
+# 其他未知进程不能仅凭窗口标题（外部可控）判「在学习」。
+CONTENT_PROCESS = BROWSER_PROCESS | WHITELIST_PROCESS
+
+# 自身 / 工具窗口豁免：自身界面按 PID 判定（不可伪造）；
+# 控制台/启动器要求「已知进程 + 可信安装路径」，不再按进程名 basename 放行。
+EXEMPT_PROCESS = {
+    "cmd.exe", "conhost.exe", "openconsole.exe", "windowsterminal.exe",
+    "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
+}
+
+# 可随意放置可执行文件的目录：即便落在可信前缀内也拒绝授信
+UNTRUSTED_HINTS = (
+    "\\temp\\", "\\tmp\\", "\\downloads\\", "\\desktop\\",
+    "\\appdata\\local\\temp\\", "\\$recycle.bin\\",
+)
+
+# 可信安装目录：白名单进程必须来自这些目录。
+# 不含 %APPDATA%\Roaming（用户可写、易被伪造）；路径取不到时不再放行。
+def _default_trusted():
+    home = os.path.expanduser("~").lower()
+    paths = (
+        "c:\\windows\\", "c:\\program files\\", "c:\\program files (x86)\\",
+        "c:\\programdata\\", home + "\\appdata\\local\\programs\\",
+        home + "\\appdata\\local\\microsoft\\",
+        "d:\\program files\\", "d:\\program files (x86)\\",
+    )
+    return tuple(p.lower().replace("/", "\\") for p in paths)
+
+TRUSTED_PREFIXES = _default_trusted()
+
+# ==================== 以下为实现，一般不用动 ====================
+
+# ---- 路径层：区分「只读随包资源」与「可写用户数据」 ----
+# PyInstaller --onefile 会把脚本解压到 sys._MEIPASS 临时目录（进程退出即清空）。
+# 若仍按 __file__ 定位，配置 / 历史记录 / 日志会全部丢失，插画也读不到。
+FROZEN = bool(getattr(sys, "frozen", False))
+if FROZEN:
+    BUNDLE_DIR = getattr(sys, "_MEIPASS",
+                         os.path.dirname(os.path.abspath(sys.executable)))
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    BUNDLE_DIR = APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _dir_writable(path):
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, ".fg_write_test")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+# EXE 被放进 Program Files 之类只读目录时回退到用户目录，避免静默丢数据。
+if FROZEN and not _dir_writable(APP_DIR):
+    APP_DIR = os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "FocusGuard")
+    _dir_writable(APP_DIR)
+
+ASSET_DIR = os.path.join(BUNDLE_DIR, "assets")
+if not os.path.isdir(ASSET_DIR):      # 兼容「EXE 旁边直接放 assets」的绿色用法
+    ASSET_DIR = os.path.join(APP_DIR, "assets")
+
+APP_NAME = "专注看门狗"
+APP_VERSION = "1.0.0"
+
+LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
+CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+
+# 兼容历史版本：老配置叫 config_v2.json，首次运行自动复制一份过来，用户设置不丢。
+_LEGACY_CONFIG = os.path.join(APP_DIR, "config_v2.json")
+if not os.path.exists(CONFIG_FILE) and os.path.exists(_LEGACY_CONFIG):
+    try:
+        shutil.copy2(_LEGACY_CONFIG, CONFIG_FILE)
+    except OSError:
+        pass
+
+SESSION_FILE = os.path.join(APP_DIR, "sessions.json")
+APP_LOG = os.path.join(APP_DIR, "app.log")
+ERROR_LOG = os.path.join(APP_DIR, "error.log")
+BANNER_PNG = os.path.join(ASSET_DIR, "banner.png")
+BADGE_PNG = os.path.join(ASSET_DIR, "tomato_badge.png")
+SELF_PID = os.getpid()
+
+# ==================== 外观主题（语义色板） ====================
+# 设计原则：不用纯白/纯黑；背景-卡片-边框分层；文字对比度 >= 4.5:1；
+# 主色 60/30/10 克制使用；深色主题把主色调亮 10~20% 保证可读。
+# 每套主题提供同一组语义 token，切换主题时按旧值反查 token 全量重配色。
+_THEME_BASE = {
+    "bg": "#faf6f0", "card": "#ffffff", "card_alt": "#fdf8f1",
+    "border": "#e9ded1", "ink": "#3d3730", "muted": "#8a8075",
+    "faint": "#a99887", "primary": "#e0604a", "primary_hover": "#cf5340",
+    "primary_active": "#b84735", "on_primary": "#ffffff",
+    "success": "#4f9d69", "success_hover": "#43895b", "danger": "#d0483b",
+    "warn": "#e8963e", "teal": "#5aa39a", "track": "#eee2d5",
+    "neutral": "#f0e6da", "neutral_hover": "#e6d8c8", "neutral_fg": "#4a423a",
+    "input_bg": "#ffffff", "input_fg": "#3d3730", "list_sel": "#2468d8",
+    "chart_dim": "#eec3b6", "banner_ink": "#7a3b2e", "banner_sub": "#a2705f",
+    "popup_bg": "#d0483b", "popup_fg": "#ffffff", "popup_sub": "#ffe9c9",
+    "popup_btn_bg": "#ffffff", "popup_btn_fg": "#b23c30",
+    "popup_alt_bg": "#f3cfc9", "popup_alt_fg": "#7b241c",
+    "tag_palette": ["#e0604a", "#4f9d69", "#5aa39a", "#e8963e", "#7c6bb0", "#4a86b8"],
+}
+
+
+def _mk_theme(name, label, **over):
+    d = dict(_THEME_BASE)
+    d.update(over)
+    # 换肤按旧色值反查 token，故同一主题内色值必须唯一。
+    # 对重复项做极小亮度扰动（肉眼无差别），避免 #ffffff 一组串色。
+    seen = set()
+    for k, v in list(d.items()):
+        if not (isinstance(v, str) and v.startswith("#") and len(v) == 7):
+            continue
+        low = v.lower()
+        if low not in seen:
+            seen.add(low)
+            continue
+        rgb = [int(v[i:i + 2], 16) for i in (1, 3, 5)]
+        for step in range(1, 64):
+            cand = tuple(max(0, min(255, c + (step if c < 200 else -step)))
+                         for c in rgb)
+            nv = "#%02x%02x%02x" % cand
+            if nv.lower() not in seen:
+                d[k] = nv
+                seen.add(nv.lower())
+                break
+    d["name"], d["label"] = name, label
+    return d
+
+
+THEMES = {
+    "warm": _mk_theme("warm", "暖米白 · 番茄"),
+    "dark": _mk_theme("dark", "夜读 · 深色", **{
+        "bg": "#14161b", "card": "#1e2128", "card_alt": "#23272f",
+        "border": "#333844", "ink": "#e8eaf0", "muted": "#9aa3b2",
+        "faint": "#77808f", "primary": "#ff7a63", "primary_hover": "#ff8f7b",
+        "primary_active": "#e86650", "on_primary": "#20161a",
+        "success": "#5fbf85", "success_hover": "#74c996", "danger": "#ff6b5c",
+        "warn": "#f0ad55", "teal": "#5fc2b6", "track": "#2c313a",
+        "neutral": "#2a2f38", "neutral_hover": "#353b46", "neutral_fg": "#d7dce6",
+        "input_bg": "#191c22", "input_fg": "#e8eaf0", "list_sel": "#3b6fd4",
+        "chart_dim": "#6a4a45", "banner_ink": "#ffd9c9", "banner_sub": "#c99a89",
+        "popup_bg": "#9e352c", "popup_fg": "#fff3ee", "popup_sub": "#ffd9a8",
+        "popup_btn_bg": "#f5efe9", "popup_btn_fg": "#7a241d",
+        "popup_alt_bg": "#5c2b27", "popup_alt_fg": "#ffd9d3",
+        "tag_palette": ["#ff7a63", "#5fbf85", "#5fc2b6", "#f0ad55", "#a58be0", "#5f9fe0"],
+    }),
+    "mint": _mk_theme("mint", "薄荷 · 清爽", **{
+        "bg": "#f2f7f4", "card": "#ffffff", "card_alt": "#f7fbf8",
+        "border": "#dce9e1", "ink": "#2f4038", "muted": "#7b9085",
+        "faint": "#9db1a5", "primary": "#3f9d78", "primary_hover": "#358969",
+        "primary_active": "#2c755a", "on_primary": "#ffffff",
+        "success": "#4aa887", "success_hover": "#3c9678", "danger": "#d95f52",
+        "warn": "#e2a13c", "teal": "#4aa9a0", "track": "#e2efe7",
+        "neutral": "#e6f0e9", "neutral_hover": "#d8e8dd", "neutral_fg": "#375046",
+        "input_bg": "#ffffff", "input_fg": "#2f4038", "list_sel": "#237a5c",
+        "chart_dim": "#a9d7c0", "banner_ink": "#256049", "banner_sub": "#5c8e76",
+        "popup_bg": "#d95f52", "popup_fg": "#ffffff", "popup_sub": "#fff0d4",
+        "popup_btn_bg": "#ffffff", "popup_btn_fg": "#a53f34",
+        "popup_alt_bg": "#f6d9d4", "popup_alt_fg": "#7c2f27",
+        "tag_palette": ["#3f9d78", "#4aa887", "#4aa9a0", "#e2a13c", "#7c6bb0", "#4a86b8"],
+    }),
+    "blue": _mk_theme("blue", "雾蓝 · 静谧", **{
+        "bg": "#f2f5fa", "card": "#ffffff", "card_alt": "#f7f9fd",
+        "border": "#dde5f0", "ink": "#2c3648", "muted": "#7a8699",
+        "faint": "#9ca8ba", "primary": "#4a72c4", "primary_hover": "#3d61ad",
+        "primary_active": "#335293", "on_primary": "#ffffff",
+        "success": "#4b9d7e", "success_hover": "#3f8b6f", "danger": "#d1584c",
+        "warn": "#dc9a3c", "teal": "#4f9aa8", "track": "#e3eaf5",
+        "neutral": "#e7edf7", "neutral_hover": "#dae4f2", "neutral_fg": "#36435a",
+        "input_bg": "#ffffff", "input_fg": "#2c3648", "list_sel": "#3f6fbf",
+        "chart_dim": "#b9c9e8", "banner_ink": "#2f4a7d", "banner_sub": "#6b81a6",
+        "popup_bg": "#c94c41", "popup_fg": "#ffffff", "popup_sub": "#ffe9c4",
+        "popup_btn_bg": "#ffffff", "popup_btn_fg": "#9d3b32",
+        "popup_alt_bg": "#f2d6d2", "popup_alt_fg": "#782a23",
+        "tag_palette": ["#4a72c4", "#4b9d7e", "#4f9aa8", "#dc9a3c", "#7c6bb0", "#d1584c"],
+    }),
+}
+THEME_ORDER = ("warm", "dark", "mint", "blue")
+DEFAULT_TAGS = ["论文", "复习", "阅读", "尽调"]
+
+DEFAULT_CONFIG = {
+    "version": 1,
+    "threshold": DISTRACT_THRESHOLD,
+    "poll": POLL_INTERVAL,
+    "pomo_enabled": False,       # 番茄钟周期默认关闭，沿用纯看门模式
+    "pomo_focus_min": POMO_FOCUS_MIN,
+    "pomo_break_min": POMO_BREAK_MIN,
+    "win_w": 0,                 # 0 = 未设置，使用内容自适应尺寸
+    "win_h": 0,
+    "stats_period": "week",  # 我的数据汇总范围：week / month / all
+    "theme": "warm",                 # 外观主题：warm / dark / mint / blue
+    "privacy_process_only": True,   # 日志只记进程名，隐藏窗口标题（律所场景默认开）
+    "log_max_kb": 512,              # 单个日志超过该大小自动归档轮转（KB）
+    "tags": list(DEFAULT_TAGS),     # 会话标签（可增删改）
+    "active_tag": "",               # 本次会话使用的标签
+    "learned": [],   # [{"kind": "path|process|title", "value": "...", "label": "...", "added": "..."}]
+}
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_HWND = ctypes.c_void_p
+
+# Win32 函数签名：64 位系统必须显式声明，否则句柄被截成 32 位
+user32.GetForegroundWindow.restype = _HWND
+user32.GetForegroundWindow.argtypes = []
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextLengthW.argtypes = [_HWND]
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = [_HWND, ctypes.c_wchar_p, ctypes.c_int]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+user32.GetWindowThreadProcessId.argtypes = [_HWND, ctypes.POINTER(wt.DWORD)]
+user32.SetForegroundWindow.restype = wt.BOOL
+user32.SetForegroundWindow.argtypes = [_HWND]
+user32.IsWindow.restype = wt.BOOL
+user32.IsWindow.argtypes = [_HWND]
+user32.IsWindowVisible.restype = wt.BOOL
+user32.IsWindowVisible.argtypes = [_HWND]
+WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, _HWND, wt.LPARAM)
+user32.EnumWindows.restype = wt.BOOL
+user32.EnumWindows.argtypes = [WNDENUMPROC, wt.LPARAM]
+
+kernel32.OpenProcess.restype = ctypes.c_void_p
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    ctypes.c_void_p, wt.DWORD, ctypes.c_wchar_p, ctypes.POINTER(wt.DWORD),
+]
+kernel32.CloseHandle.restype = wt.BOOL
+kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+
+# ---------------- 基础工具 ----------------
+
+# ---------------- 日志隐私 / 轮转 ----------------
+LOG_SETTINGS = {"process_only": True, "max_bytes": 512 * 1024, "keep": 3}
+
+
+def configure_logging(cfg):
+    """把配置里的隐私开关 / 轮转上限同步到日志层。"""
+    LOG_SETTINGS["process_only"] = bool(cfg.get("privacy_process_only", True))
+    LOG_SETTINGS["max_bytes"] = _cfg_int(cfg, "log_max_kb", 512, 64, 8192) * 1024
+
+
+def sanitize_detail(text):
+    """隐私模式：把窗口标题 / 完整路径收敛成进程名，避免泄露论文题目、当事人姓名。"""
+    s = str(text or "").strip()
+    if not LOG_SETTINGS["process_only"] or not s:
+        return s
+    s = s.replace("/", "\\")
+    if "\\" in s:
+        s = os.path.basename(s)
+    low = s.lower()
+    if low.endswith(".exe") or (len(s) <= 40 and " " not in s
+                                and re.fullmatch(r"[A-Za-z0-9_.\-]+", s)):
+        return s
+    return "[标题已隐藏]"
+
+
+def rotate_log(path):
+    """超限时归档为 .1/.2/.3（最老一份丢弃），不再直接删除，也不丢当天数据。"""
+    try:
+        if not os.path.exists(path) or os.path.getsize(path) < LOG_SETTINGS["max_bytes"]:
+            return
+        keep = LOG_SETTINGS["keep"]
+        oldest = "%s.%d" % (path, keep)
+        if os.path.exists(oldest):
+            os.remove(oldest)
+        for i in range(keep - 1, 0, -1):
+            src, dst = "%s.%d" % (path, i), "%s.%d" % (path, i + 1)
+            if os.path.exists(src):
+                os.replace(src, dst)
+        os.replace(path, "%s.1" % path)
+    except OSError:
+        pass
+
+
+def append_file(path, text):
+    try:
+        rotate_log(path)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
+def csv_safe(value):
+    """防 CSV 公式注入：Excel 会把以这些字符开头的单元格当公式执行。"""
+    s = str(value)
+    return "'" + s if s.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
+def log_event(event, detail, duration_s=0):
+    rotate_log(LOG_FILE)
+    new_file = not os.path.exists(LOG_FILE)
+    try:
+        with open(LOG_FILE, "a", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            if new_file:
+                w.writerow(["time", "event", "detail", "duration_s"])
+            w.writerow([
+                datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                event, csv_safe(sanitize_detail(detail)), round(duration_s, 1),
+            ])
+    except OSError:
+        pass
+
+
+def beep():
+    def _run():
+        for _ in range(3):
+            try:
+                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+            except Exception:
+                pass
+            time.sleep(0.12)
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def fmt_dur(sec):
+    sec = max(0, int(sec))
+    if sec < 60:
+        return f"{sec} 秒"
+    m, s = divmod(sec, 60)
+    return f"{m} 分 {s} 秒"
+
+
+def fmt_clock(sec):
+    """进度环里的 MM:SS 计时显示。"""
+    sec = max(0, int(sec))
+    return "%02d:%02d" % (sec // 60, sec % 60)
+
+
+# ---------------- 内置使用说明：HTML -> 可渲染块 ----------------
+_CJK = "\u4e00-\u9fff\u3000-\u303f\uff00-\uffef"
+
+
+def _tidy_runs(runs):
+    """压缩空白、去掉中文两侧多余空格，并合并同格式相邻片段。"""
+    out = []
+    for text, bold in runs:
+        text = re.sub(r"[ \t\r\n]+", " ", text)
+        # 只合并「中文 空格 中文」这种由源码换行产生的空白，
+        # 数字 / 英文两侧的空格是排版需要，保留（「超过 5 秒」不能变「超过5秒」）
+        text = re.sub(r"(?<=[%s]) (?=[%s])" % (_CJK, _CJK), "", text)
+        if not text:
+            continue
+        if out and out[-1][1] == bold:
+            out[-1] = (out[-1][0] + text, bold)
+        else:
+            out.append((text, bold))
+    if out:
+        out[0] = (out[0][0].lstrip(), out[0][1])
+        out[-1] = (out[-1][0].rstrip(), out[-1][1])
+    return [r for r in out if r[0]]
+
+
+class _ManualParser(HTMLParser):
+    """只取正文：h2 / h3 / p / li / 表格行。
+
+    左侧目录（aside）、CSS 画的界面示意图（div.mock）交给浏览器完整版，
+    这里跳过，免得在纯文本窗口里出现一堆错位方块。
+    """
+
+    SKIP = {"head", "style", "script", "aside", "nav", "title", "button"}
+    BLOCK = {"h2", "h3", "h4", "p", "li", "tr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blocks = []
+        self._skip = 0
+        self._mock = 0
+        self._legend = 0
+        self._cur = None
+        self._bold = 0
+
+    def _open(self, tag, legend=False):
+        if self._cur is not None:
+            self._close()
+        self._cur = {"kind": tag, "runs": [], "cells": [], "legend": legend}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+            return
+        if self._skip:
+            return
+        if tag == "div":
+            if self._mock:
+                self._mock += 1
+            elif "mock" in ((dict(attrs).get("class") or "").split()):
+                self._mock = 1
+            elif "legend" in ((dict(attrs).get("class") or "").split()):
+                self._legend = 1
+            return
+        if self._mock:
+            return
+        if tag == "span" and self._legend:
+            self._open("li", legend=True)     # 图例：① 插画横幅 …
+            return
+        if tag in ("b", "strong", "kbd", "em"):
+            self._bold += 1
+            return
+        if tag in self.BLOCK:
+            self._open(tag)
+            return
+        if tag in ("td", "th") and self._cur is not None:
+            self._cur["cells"].append([])
+            return
+        if tag == "br" and self._cur is not None:
+            self._push("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self._skip = max(0, self._skip - 1)
+            return
+        if self._skip:
+            return
+        if tag == "div":
+            if self._mock:
+                self._mock -= 1
+            else:
+                self._legend = 0
+            return
+        if self._mock:
+            return
+        if tag == "span" and self._legend:
+            self._close()
+            return
+        if tag in ("b", "strong", "kbd", "em"):
+            self._bold = max(0, self._bold - 1)
+            return
+        if tag in self.BLOCK:
+            self._close()
+
+    def handle_data(self, data):
+        if self._skip or self._mock or self._cur is None:
+            return
+        self._push(data)
+
+    def _push(self, text):
+        cur = self._cur
+        if cur is None:
+            return
+        if cur["kind"] == "tr":
+            if not cur["cells"]:
+                cur["cells"].append([])
+            cur["cells"][-1].append((text, self._bold > 0))
+        else:
+            cur["runs"].append((text, self._bold > 0))
+
+    def _close(self):
+        b, self._cur = self._cur, None
+        if b is None:
+            return
+        if b["kind"] == "tr":
+            cells = []
+            for cell in b["cells"]:
+                c = "".join(t for t, _ in _tidy_runs(cell))
+                if c:
+                    cells.append(c)
+            if cells:
+                self.blocks.append({"kind": "row", "runs": [(" ｜ ".join(cells), False)]})
+            return
+        runs = _tidy_runs(b["runs"])
+        if not runs:
+            return
+        item = {"kind": b["kind"], "runs": runs}
+        if b.get("legend") and runs:
+            m = re.match(r"^(\d{1,2})\s*(.*)$", runs[0][0])
+            if m and 1 <= int(m.group(1)) <= 10:
+                head = "①②③④⑤⑥⑦⑧⑨⑩"[int(m.group(1)) - 1]
+                runs[0] = (head + " " + m.group(2), runs[0][1])
+                item["runs"] = runs
+        if b["kind"] == "h2":
+            text = "".join(t for t, _ in runs)
+            m = re.match(r"^(\d{1,2})\s*(.+)$", text)
+            if m:
+                item["num"] = m.group(1).zfill(2)
+                item["title"] = m.group(2).strip()
+                item["runs"] = [(item["title"], True)]
+            else:
+                item["num"] = ""
+                item["title"] = text
+        self.blocks.append(item)
+
+
+def parse_manual():
+    """解析内置 HTML 为块列表；失败时返回空列表，界面不至于打不开。"""
+    try:
+        p = _ManualParser()
+        p.feed(MANUAL_HTML or "")
+        p.close()
+        return p.blocks
+    except Exception:
+        return []
+
+
+def ensure_manual_file():
+    """把内置说明书落成文件，供「用浏览器打开完整版」（含图示与表格排版）。"""
+    if not MANUAL_HTML:
+        return ""
+    target = os.path.join(APP_DIR, "使用说明.html")
+    try:
+        if os.path.isfile(target):
+            with open(target, "r", encoding="utf-8") as f:
+                if f.read() == MANUAL_HTML:
+                    return target
+    except Exception:
+        pass
+    for p in (target, os.path.join(tempfile.gettempdir(), "专注看门狗-使用说明.html")):
+        try:
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(MANUAL_HTML)
+            os.replace(tmp, p)
+            return p
+        except Exception:
+            continue
+    return ""
+
+
+def load_config():
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            cfg.update({k: v for k, v in d.items() if k in cfg})
+            if not isinstance(cfg.get("learned"), list):
+                cfg["learned"] = []
+            # 手改 config 可能混入脏数据，只保留合法规则项
+            cfg["learned"] = [
+                r for r in cfg["learned"]
+                if isinstance(r, dict) and isinstance(r.get("kind"), str)
+                and isinstance(r.get("value"), str)
+            ]
+            # 手改 config 混入非法档位时回退到本周，不让界面崩
+            if cfg.get("stats_period") not in ("week", "month", "all"):
+                cfg["stats_period"] = "week"
+            # 数值字段统一清洗：非法值回退默认，保证写回 config 的也是干净值
+            for key, default, lo, hi in (
+                ("threshold", DISTRACT_THRESHOLD, 1, 3600),
+                ("poll", POLL_INTERVAL, 1, 60),
+                ("pomo_focus_min", POMO_FOCUS_MIN, 1, 120),
+                ("pomo_break_min", POMO_BREAK_MIN, 1, 60),
+                ("win_w", 0, 0, 4000),
+                ("win_h", 0, 0, 4000),
+                ("log_max_kb", 512, 64, 8192),
+            ):
+                cfg[key] = _cfg_int(cfg, key, default, lo, hi)
+    except (OSError, ValueError):
+        pass
+    # 新增配置项的脏值清洗：主题 / 隐私 / 轮转 / 标签，非法值一律回退，不让界面崩
+    if cfg.get("theme") not in THEMES:
+        cfg["theme"] = "warm"
+    cfg["privacy_process_only"] = bool(cfg.get("privacy_process_only", True))
+    cfg["log_max_kb"] = _cfg_int(cfg, "log_max_kb", 512, 64, 8192)
+    raw_tags = cfg.get("tags")
+    tags = []
+    if isinstance(raw_tags, list):
+        for x in raw_tags:
+            if isinstance(x, str):
+                t = x.strip()[:16]
+                if t and t not in tags:
+                    tags.append(t)
+    cfg["tags"] = tags[:30] if tags else list(DEFAULT_TAGS)
+    active = cfg.get("active_tag")
+    cfg["active_tag"] = active if isinstance(active, str) and active in cfg["tags"] else ""
+    return cfg
+
+
+def save_config(cfg):
+    """原子写：临时文件 + os.replace，避免中途崩溃留下截断的 config。"""
+    tmp = CONFIG_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, CONFIG_FILE)
+        return True
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+
+# ---------------- 会话记录数据层（我的数据） ----------------
+def new_session_id():
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+
+def valid_date(s):
+    try:
+        datetime.datetime.strptime(s, "%Y-%m-%d")
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def parse_iso_date(s):
+    """'YYYY-MM-DD' -> datetime.date；脏值返回 None（不抛异常）。"""
+    try:
+        return datetime.datetime.strptime(s, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+
+
+def valid_hm(s):
+    try:
+        datetime.datetime.strptime(s, "%H:%M")
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def fmt_hm(sec):
+    """秒 -> 紧凑时长（表格 / 汇总卡用）。"""
+    sec = int(max(0, sec))
+    if sec < 60:
+        return "%d 秒" % sec
+    m = sec // 60
+    if m < 60:
+        return "%d 分" % m
+    return "%d 时 %d 分" % (m // 60, m % 60)
+
+
+def hm_to_min(s):
+    """'HH:MM' -> 当天分钟数；格式不对返回 None。"""
+    try:
+        h, m = str(s).split(":")
+        h, m = int(h), int(m)
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h * 60 + m
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
+def span_text(start, end):
+    """时段展示：跨午夜的结束时间标「次日」，避免看起来时间倒流。"""
+    if not end:
+        return start or ""
+    em, sm = hm_to_min(end), hm_to_min(start)
+    if em is not None and sm is not None and em < sm:
+        return "%s-次日%s" % (start, end)
+    return "%s-%s" % (start, end)
+
+
+def load_sessions():
+    """读取 sessions.json；手改文件混入脏数据时逐条过滤，不让界面崩。"""
+    try:
+        with open(SESSION_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    rows = data.get("sessions") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+
+        def num(key):
+            try:
+                v = float(r.get(key, 0))
+                return v if v >= 0 else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        out.append({
+            "id": str(r.get("id") or new_session_id()),
+            "date": str(r.get("date") or ""),
+            "start": str(r.get("start") or ""),
+            "end": str(r.get("end") or ""),
+            "study_sec": num("study_sec"),
+            "watch_sec": num("watch_sec"),
+            "distract_sec": num("distract_sec"),
+            "popups": int(num("popups")),
+            "silent": int(num("silent")),
+            "tomatoes": int(num("tomatoes")),
+            "note": str(r.get("note") or ""),
+            "source": str(r.get("source") or "auto"),
+            "tag": str(r.get("tag") or "")[:16],
+        })
+    return out
+
+
+def save_sessions(rows):
+    """原子写 sessions.json（临时文件 + os.replace，避免中途崩溃留截断 JSON）。"""
+    tmp = SESSION_FILE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "sessions": rows}, f,
+                      ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, SESSION_FILE)
+        return True
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def build_session_record(vals, old_rec=None):
+    """从编辑框输入构造一条记录；返回 (rec, error)。纯函数，便于校验。"""
+    d = str(vals.get("date", "")).strip()
+    st = str(vals.get("start", "")).strip()
+    en = str(vals.get("end", "")).strip()
+    if not valid_date(d):
+        return None, "日期请填 YYYY-MM-DD，例如 2026-11-27"
+    if not valid_hm(st) or (en and not valid_hm(en)):
+        return None, "时间请填 HH:MM，例如 09:30"
+    try:
+        nums = [float(str(vals.get(k, "0")).strip() or "0")
+                for k in ("study_min", "watch_min", "distract_min")]
+        tom = int(float(str(vals.get("tomatoes", "0")).strip() or "0"))
+    except (ValueError, TypeError):
+        return None, "时长和番茄数请填数字"
+    if any(x < 0 for x in nums) or tom < 0:
+        return None, "数值不能为负数"
+    rec = {
+        "id": old_rec["id"] if old_rec else new_session_id(),
+        "date": d, "start": st, "end": en,
+        "study_sec": round(nums[0] * 60, 1),
+        "watch_sec": round(nums[1] * 60, 1),
+        "distract_sec": round(nums[2] * 60, 1),
+        "popups": old_rec["popups"] if old_rec else 0,
+        "silent": old_rec["silent"] if old_rec else 0,
+        "tomatoes": tom,
+        "note": str(vals.get("note", "")).strip(),
+        "source": old_rec["source"] if old_rec else "manual",
+        "tag": str(vals.get("tag", "") or "").strip()[:16],
+    }
+    return rec, None
+
+_SINGLETON_HANDLE = None
+
+
+def acquire_single_instance():
+    """命名 Mutex：已有实例时返回 False，避免弹窗叠发 / 日志交错 / 规则被覆盖。"""
+    global _SINGLETON_HANDLE
+    k = ctypes.windll.kernel32
+    k.CreateMutexW.restype = ctypes.c_void_p
+    k.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, ctypes.c_wchar_p]
+    k.GetLastError.restype = wt.DWORD
+    h = k.CreateMutexW(None, False, "Local\\FocusGuard_Singleton")
+    if not h:
+        return True          # 加固失败时放行，不影响正常启动
+    if k.GetLastError() == 183:   # ERROR_ALREADY_EXISTS
+        return False
+    _SINGLETON_HANDLE = h    # 持有句柄直到进程退出
+    return True
+
+
+def _cfg_int(cfg, key, default, lo, hi):
+    """手改 config 混入字符串 / null / 数组时安全回退，避免启动崩溃。"""
+    try:
+        v = cfg.get(key, default)
+        if isinstance(v, bool):
+            return default
+        n = int(v)
+        return n if lo <= n <= hi else default
+    except (TypeError, ValueError):
+        return default
+
+
+def guess_keyword(title):
+    """从窗口标题自动猜一个可用于规则的关键词。"""
+    head = re.split(r"\s+[-–—|]\s+", title)[0]
+    parts = re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9]{3,}", head)
+    if not parts:
+        return head.strip()[:16]
+    return max(parts, key=len)[:20]
+
+
+# ---------------- 窗口信息 ----------------
+
+def proc_from_hwnd(hwnd):
+    """返回 (进程名小写, 完整路径, pid)。"""
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return "", "", 0
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not h:
+        return "", "", pid.value
+    try:
+        pbuf = ctypes.create_unicode_buffer(1024)
+        psize = wt.DWORD(1024)
+        if kernel32.QueryFullProcessImageNameW(h, 0, pbuf, ctypes.byref(psize)):
+            return os.path.basename(pbuf.value).lower(), pbuf.value, pid.value
+    finally:
+        kernel32.CloseHandle(h)
+    return "", "", pid.value
+
+
+def get_foreground_info():
+    """前台窗口信息 dict：hwnd / title / proc / exe / pid。"""
+    hwnd = user32.GetForegroundWindow()
+    info = {"hwnd": hwnd, "title": "", "proc": "", "exe": "", "pid": 0}
+    if not hwnd:
+        return info
+    length = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buf, length + 1)
+    info["title"] = buf.value
+    info["proc"], info["exe"], info["pid"] = proc_from_hwnd(hwnd)
+    return info
+
+
+def list_visible_windows():
+    """枚举所有可见、有标题的窗口，返回 [(hwnd, title, proc), ...]。"""
+    found = []
+
+    def cb(hwnd, _lparam):
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            title = buf.value.strip()
+            if not title:
+                return True
+            proc, _exe, pid = proc_from_hwnd(hwnd)
+            if pid == SELF_PID:
+                return True
+            found.append((hwnd, title, proc))
+        except Exception:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+    except Exception:
+        pass
+    return found
+
+
+def trusted_path(exe):
+    if not exe:
+        return False         # 取不到路径不授信：同名 exe 可伪造
+    e = exe.lower().replace("/", "\\")
+    if any(h in e for h in UNTRUSTED_HINTS):
+        return False
+    return any(e.startswith(p) for p in TRUSTED_PREFIXES)
+
+
+def classify(info, cfg, focus):
+    """四层判定。返回 (state, reason)。
+    state: study / distract / exempt / ignore / focus_lost
+    """
+    hwnd, title, proc = info["hwnd"], info["title"], info["proc"]
+    exe, pid = info["exe"], info["pid"]
+
+    # 层 0：无效窗口（锁屏、切换中、桌面）→ 忽略，不计时不弹窗
+    if not hwnd:
+        return "ignore", "无前台窗口（锁屏 / 切换中）"
+    if not title and proc in (
+        "", "explorer.exe", "progman", "workerw",
+        "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+    ):
+        return "ignore", "桌面 / 系统界面"
+
+    # 层 1：自身界面按 PID（不可伪造）；控制台需「已知进程 + 可信路径」
+    if pid == SELF_PID:
+        return "exempt", "自身界面 / 启动器窗口"
+    if proc in EXEMPT_PROCESS and trusted_path(exe):
+        return "exempt", "控制台 / 启动器窗口"
+
+    # 层 2：聚焦模式
+    if focus["enabled"]:
+        if not focus["hwnd"] or not user32.IsWindow(focus["hwnd"]):
+            return "focus_lost", "聚焦目标窗口已关闭"
+        if hwnd == focus["hwnd"]:
+            return "study", "聚焦目标窗口"
+        return "distract", "离开了聚焦目标"
+
+    # 层 3：用户「这一刻算学习」记住的规则
+    learned = [r for r in cfg.get("learned", [])
+               if isinstance(r, dict) and isinstance(r.get("kind"), str)
+               and isinstance(r.get("value"), str)]
+    if exe and any(r["kind"] == "path" and r["value"].lower() == exe.lower() for r in learned):
+        return "study", "已记住的程序"
+    if proc and any(r["kind"] == "process" and r["value"].lower() == proc for r in learned):
+        return "study", "已记住的程序"
+    t = title.lower()
+    if any(r["kind"] == "title" and r["value"].lower() in t for r in learned):
+        return "study", "已记住的标题关键词"
+
+    # 层 4a：内置白名单（完整路径必须可信）
+    if proc in WHITELIST_PROCESS and trusted_path(exe):
+        return "study", "学习软件白名单"
+
+    # 层 4b：内容识别只对浏览器 / 已知文档阅读器生效，堵住「任意程序改标题」绕过
+    if proc in CONTENT_PROCESS:
+        strong = any(k in t for k in STRONG_LEARN_KEYWORDS)
+        if strong or any(k in t for k in CONTENT_KEYWORDS) or CHAPTER_RE.search(title):
+            return "study", "看课 / 看书内容"
+    if proc in BROWSER_PROCESS and any(k in t for k in FUN_KEYWORDS):
+        return "distract", "浏览器娱乐内容"
+
+    return "distract", "非学习窗口"
+
+
+# ==================== 主程序 ====================
+
+class FocusGuard:
+    # 语义色板：所有旧的颜色引用实时取自当前主题，切换主题即时换肤。
+    _COLOR_ALIASES = {
+        "BG": "bg", "CARD": "card", "CARD_ALT": "card_alt", "BORDER": "border",
+        "INK": "ink", "GRAY": "muted", "FAINT": "faint",
+        "CORAL": "primary", "PRIMARY": "primary",
+        "PRIMARY_HOVER": "primary_hover",
+        "PRIMARY_ACTIVE": "primary_active", "ON_PRIMARY": "on_primary",
+        "GREEN": "success", "SUCCESS_HOVER": "success_hover",
+        "RED": "danger", "ORANGE": "warn", "TEAL": "teal", "TRACK": "track",
+        "NEUTRAL": "neutral", "NEUTRAL_HOVER": "neutral_hover",
+        "NEUTRAL_FG": "neutral_fg", "INPUT_BG": "input_bg",
+        "INPUT_FG": "input_fg", "BLUE": "list_sel", "LIST_SEL": "list_sel",
+        "CHART_DIM": "chart_dim", "BANNER_INK": "banner_ink",
+        "BANNER_SUB": "banner_sub", "POPUP_BG": "popup_bg",
+        "POPUP_FG": "popup_fg", "POPUP_SUB": "popup_sub",
+        "POPUP_BTN_BG": "popup_btn_bg", "POPUP_BTN_FG": "popup_btn_fg",
+        "POPUP_ALT_BG": "popup_alt_bg", "POPUP_ALT_FG": "popup_alt_fg",
+    }
+
+    def __getattr__(self, item):
+        key = FocusGuard._COLOR_ALIASES.get(item)
+        if key is not None:
+            theme = self.__dict__.get("theme") or THEMES["warm"]
+            return theme[key]
+        raise AttributeError(item)
+
+    def __init__(self, auto_stop=None):
+        self.cfg = load_config()
+        # theme 必须先于任何颜色引用（__getattr__ 从这里取色板）
+        self.theme = THEMES.get(self.cfg.get("theme", "warm"), THEMES["warm"])
+        configure_logging(self.cfg)
+        self.current_tag = self.cfg.get("active_tag") or ""
+        self.quick_until = None          # 临时放行到期时刻（monotonic）
+        self.quick_prev_paused = True
+        self.quick_total = 0.0
+        self._theme_var = None
+        self._stats_tag_var = None
+        self._stats_tag_cb = None
+        self._dlg_tag_var = None
+        self.threshold = _cfg_int(self.cfg, "threshold", DISTRACT_THRESHOLD, 1, 3600)
+        self.poll = _cfg_int(self.cfg, "poll", POLL_INTERVAL, 1, 60)
+        self.auto_stop = auto_stop
+
+        # 运行态：启动即暂停，点「开始专注」后才计时 / 判定
+        self.paused = True
+        self._started = False      # 是否已经按下过「开始专注」
+        self._stopped = False      # request_quit 后置 True，停止轮询链
+        self.focus = {"enabled": False, "hwnd": None, "title": "", "proc": ""}
+        self.last_external = None       # 最近一次非豁免的外部窗口
+        self.distract_start = None      # monotonic 计时起点
+        self.distract_accum = 0.0       # 冻结前累计
+        self.distract_app = ""
+        self.distract_info = None
+        self.popup = None
+        self.study_since = None         # 连续专注起点（monotonic）
+        self.streak_frozen = None       # 暂停时冻结的连续专注秒数（None=未暂停）
+        self.stat_popups = 0
+        self.stat_silent = 0
+        self.stat_distracted_sec = 0.0
+        self.session_start = time.monotonic()   # 兼容保留；显示一律用 watch_elapsed
+        self.watch_elapsed = 0.0        # 实际运行秒数（排除暂停），暂停即冻结
+        self.session_start_wall = None  # 首次「开始专注」才记录，用于会话开始时间
+        self._stats_win = None          # 「我的数据」窗口（防重复打开）
+        self._dlg_open = False          # 编辑对话框（防重复打开）
+        self._stats_rows = []
+        self._stats_period_var = None   # 本周 / 本月 / 全部
+        self._stats_bins_cache = []     # 当前图表分箱
+        self._stats_by_date = {}        # 日期 -> 专注秒数（图表预聚合）
+        self.last_state = ""
+        self.last_reason = ""
+
+        # 专注计时 / 番茄钟
+        self.last_tick = time.monotonic()
+        self.last_pomo_tick = time.monotonic()  # 番茄钟 / UI 计时独立基准
+        self.study_total = 0.0          # 本次真正学习累计秒数
+        self.streak_tomato_mark = 0     # 连续专注已折算的番茄数
+        self.stat_tomatoes = 0
+        self.pomo_enabled = bool(self.cfg.get("pomo_enabled", False))
+        self.pomo_focus_sec = 60 * _cfg_int(self.cfg, "pomo_focus_min", POMO_FOCUS_MIN, 1, 120)
+        self.pomo_break_sec = 60 * _cfg_int(self.cfg, "pomo_break_min", POMO_BREAK_MIN, 1, 60)
+        self.pomo_phase = "focus"
+        self.pomo_elapsed = 0.0
+
+        self._build_ui()
+        self.trace("%s %s 启动（已暂停，点「开始专注」开始）" % (APP_NAME, APP_VERSION))
+
+        # 轮询链照常跑，但 _check_once 的 paused 分支不判定、不计时、不弹窗；
+        # 这样「开始 / 暂停」无需重启调度链，也不会漏掉恢复后的第一帧。
+        self.root.after(self.poll * 1000, self.check)
+        self.root.after(1000, self._tick)   # 1 秒刷新计时显示，与判定轮询解耦
+        if auto_stop and auto_stop > 0:
+            # 限时结束静默退出，不弹报告框卡住（便于无人值守 / 自检）
+            self.root.after(auto_stop * 1000, lambda: self.request_quit(silent=True))
+        self.root.mainloop()
+
+    # ---------------- 主题 / 换肤 ----------------
+    _BTN_ROLE_TOKENS = {
+        "neutral": ("neutral", "neutral_hover"),
+        "primary": ("primary", "primary_hover"),
+        "success": ("success", "success_hover"),
+        "teal": ("teal", "primary_hover"),
+        "danger": ("danger", "primary_hover"),
+    }
+
+    def _hover(self, btn, role="neutral"):
+        """扁平按钮补 hover / 离开反馈（tkinter 原生只有按下态）。"""
+        btn._fg_role = role
+
+        def enter(_e):
+            try:
+                btn.configure(bg=self.theme[self._BTN_ROLE_TOKENS[role][1]])
+            except Exception:
+                pass
+
+        def leave(_e):
+            try:
+                btn.configure(bg=self.theme[self._BTN_ROLE_TOKENS[role][0]])
+            except Exception:
+                pass
+
+        btn.bind("<Enter>", enter)
+        btn.bind("<Leave>", leave)
+
+    def _setup_styles(self):
+        """ttk 控件随主题重配；clam 让 Treeview / Combobox 可完全上色。"""
+        try:
+            st = ttk.Style()
+            try:
+                st.theme_use("clam")
+            except Exception:
+                pass
+            t = self.theme
+            st.configure("Treeview", background=t["card"],
+                         fieldbackground=t["card"], foreground=t["ink"],
+                         rowheight=28, borderwidth=0,
+                         font=("Microsoft YaHei", 9))
+            st.configure("Treeview.Heading", background=t["neutral"],
+                         foreground=t["ink"], relief="flat", borderwidth=0,
+                         font=("Microsoft YaHei", 9, "bold"))
+            st.map("Treeview", background=[("selected", t["list_sel"])],
+                   foreground=[("selected", "#ffffff")])
+            st.map("Treeview.Heading",
+                   background=[("active", t["neutral_hover"])])
+            st.configure("TCombobox", fieldbackground=t["input_bg"],
+                         background=t["neutral"], foreground=t["ink"],
+                         arrowcolor=t["ink"], bordercolor=t["border"],
+                         lightcolor=t["border"], darkcolor=t["border"])
+            st.map("TCombobox",
+                   fieldbackground=[("readonly", t["input_bg"])],
+                   foreground=[("readonly", t["ink"])])
+            st.configure("TScrollbar", background=t["neutral"],
+                         troughcolor=t["bg"], bordercolor=t["border"],
+                         arrowcolor=t["muted"])
+            st.configure("TSpinbox", fieldbackground=t["input_bg"],
+                         foreground=t["ink"], bordercolor=t["border"],
+                         arrowcolor=t["ink"])
+            tree = getattr(self, "tree", None)
+            if tree is not None:
+                try:
+                    tree.tag_configure("odd", background=t["card_alt"])
+                    tree.tag_configure("manual", foreground=t["list_sel"])
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _apply_theme(self, name, persist=True):
+        """按旧色值反查语义 token，全量重配所有窗口控件 + 重绘画布。"""
+        if name not in THEMES:
+            name = "warm"
+        old = self.theme
+        self.theme = THEMES[name]
+        if persist:
+            self.cfg["theme"] = name
+            save_config(self.cfg)
+        rev = {}
+        for k, v in old.items():
+            if isinstance(v, str) and v.startswith("#"):
+                rev.setdefault(v.lower(), k)
+        opts = ("bg", "background", "fg", "foreground", "activebackground",
+                "activeforeground", "selectcolor", "selectbackground",
+                "selectforeground", "highlightbackground", "highlightcolor",
+                "disabledforeground", "insertbackground", "troughcolor",
+                "readonlybackground")
+
+        def walk(w):
+            for opt in opts:
+                try:
+                    cur = w.cget(opt)
+                except Exception:
+                    continue
+                if not isinstance(cur, str):
+                    continue
+                key = rev.get(cur.strip().lower())
+                if key and key in self.theme:
+                    try:
+                        w.configure(**{opt: self.theme[key]})
+                    except Exception:
+                        pass
+            try:
+                children = w.winfo_children()
+            except Exception:
+                return
+            for ch in children:
+                walk(ch)
+
+        try:
+            walk(self.root)
+        except Exception:
+            pass
+        self._setup_styles()
+        try:
+            self._draw_timer()
+            self._draw_tomatoes(self.stat_tomatoes, True)
+            self._paint_banner(max(320, self.banner.winfo_width()))
+        except Exception:
+            pass
+        try:
+            self._draw_chart()
+        except Exception:
+            pass
+        try:
+            self._render_tag_chips()
+        except Exception:
+            pass
+        self._manual_retag()
+        self._sync_pause_button()
+        self.trace("已切换主题：" + THEMES[name]["label"])
+
+    def on_theme_change(self):
+        self._apply_theme(self._theme_var.get())
+
+    def on_privacy_change(self):
+        self.cfg["privacy_process_only"] = bool(self.privacy_var.get())
+        configure_logging(self.cfg)
+        save_config(self.cfg)
+        self.trace("日志脱敏：" + ("只记进程名（隐藏窗口标题）"
+                                  if self.cfg["privacy_process_only"]
+                                  else "记录完整标题"))
+
+    def on_log_kb_change(self):
+        try:
+            v = max(64, min(8192, int(self.log_kb_var.get())))
+        except (ValueError, tk.TclError):
+            return
+        self.log_kb_var.set(str(v))
+        self.cfg["log_max_kb"] = v
+        configure_logging(self.cfg)
+        save_config(self.cfg)
+
+    def safe(self, text):
+        """日志/痕迹里的敏感文本统一收敛（隐私模式下隐藏窗口标题）。"""
+        raw = str(text or "")
+        return sanitize_detail(raw) if LOG_SETTINGS["process_only"] else raw
+
+    # ---------------- 会话标签 ----------------
+    def _render_tag_chips(self):
+        """标签 chip 自动换行，避免标签多了横向溢出窗口被裁掉。"""
+        row = getattr(self, "tag_row", None)
+        if row is None:
+            return
+        try:
+            for w in row.winfo_children():
+                w.destroy()
+        except Exception:
+            return
+        f_small = ("Microsoft YaHei", 9)
+        items = []
+        for name in self.cfg["tags"]:
+            sel = (name == self.current_tag)
+            items.append((("● " if sel else "") + name,
+                          self.CORAL if sel else self.NEUTRAL,
+                          self.ON_PRIMARY if sel else self.NEUTRAL_FG,
+                          "primary" if sel else "neutral",
+                          lambda n=name: self.select_tag(n)))
+        items.append(("＋ 新建标签", self.NEUTRAL, self.NEUTRAL_FG,
+                      "neutral", self.add_tag_dialog))
+        items.append(("管理标签", self.NEUTRAL, self.NEUTRAL_FG,
+                      "neutral", self.open_tag_manager))
+        per_row = 5
+        line = None
+        for idx, (text, bg, fg, role, cmd) in enumerate(items):
+            if idx % per_row == 0:
+                line = tk.Frame(row, bg=self.CARD)
+                line.pack(fill="x", pady=1)
+            b = tk.Button(line, text=text, font=f_small, padx=10, pady=3,
+                          bg=bg, fg=fg, relief="flat",
+                          activebackground=self.PRIMARY_HOVER,
+                          cursor="hand2", command=cmd)
+            b.pack(side="left", padx=(0, 6))
+            self._hover(b, role)
+
+    def select_tag(self, name):
+        self.current_tag = "" if self.current_tag == name else name
+        self.cfg["active_tag"] = self.current_tag
+        save_config(self.cfg)
+        self._render_tag_chips()
+        self.trace("本次标签：" + (self.current_tag or "（无）"))
+
+    def _add_tag(self, name):
+        name = (name or "").strip()[:16]
+        if not name:
+            messagebox.showwarning("新建标签", "标签名不能为空。", parent=self.root)
+            return False
+        if name in self.cfg["tags"]:
+            messagebox.showinfo("新建标签", "这个标签已经存在了。", parent=self.root)
+            return False
+        if len(self.cfg["tags"]) >= 30:
+            messagebox.showwarning("新建标签", "最多 30 个标签。", parent=self.root)
+            return False
+        self.cfg["tags"].append(name)
+        self.current_tag = name
+        self.cfg["active_tag"] = name
+        save_config(self.cfg)
+        self._render_tag_chips()
+        self._sync_tag_combo()
+        self.trace("新建标签：" + name)
+        return True
+
+    def add_tag_dialog(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("新建标签")
+        dlg.configure(bg=self.BG)
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        tk.Label(dlg, text="输入标签名（最多 16 字）：",
+                 font=("Microsoft YaHei", 10), bg=self.BG, fg=self.INK,
+                 anchor="w").pack(fill="x", padx=18, pady=(16, 6))
+        var = tk.StringVar()
+        ent = tk.Entry(dlg, textvariable=var, font=("Microsoft YaHei", 11),
+                       width=22, bg=self.INPUT_BG, fg=self.INPUT_FG,
+                       relief="solid", bd=1, insertbackground=self.INK)
+        ent.pack(padx=18, fill="x")
+        ent.focus_set()
+
+        def ok(_e=None):
+            if self._add_tag(var.get()):
+                dlg.destroy()
+
+        ent.bind("<Return>", ok)
+        brow = tk.Frame(dlg, bg=self.BG)
+        brow.pack(fill="x", padx=18, pady=(12, 16))
+        b = tk.Button(brow, text="添加", font=("Microsoft YaHei", 10, "bold"),
+                      width=10, bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
+                      cursor="hand2", command=ok)
+        b.pack(side="right")
+        self._hover(b, "success")
+        tk.Button(brow, text="取消", font=("Microsoft YaHei", 10), width=8,
+                  bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+                  cursor="hand2", command=dlg.destroy).pack(side="right", padx=6)
+        dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
+        try:
+            dlg.geometry("+%d+%d" % (self.root.winfo_rootx() + 140,
+                                     self.root.winfo_rooty() + 160))
+        except Exception:
+            pass
+
+    def open_tag_manager(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("管理标签")
+        dlg.configure(bg=self.BG)
+        dlg.geometry("460x340+%d+%d" % (self.root.winfo_rootx() + 30,
+                                        self.root.winfo_rooty() + 60))
+        dlg.transient(self.root)
+        tk.Label(dlg, text="可添加、改名、删除；删除只影响可选列表，历史记录里的标签会保留。",
+                 font=("Microsoft YaHei", 9), bg=self.BG, fg=self.GRAY,
+                 anchor="w", wraplength=420, justify="left").pack(
+                     fill="x", padx=16, pady=(12, 6))
+        frame = tk.Frame(dlg, bg=self.BG)
+        frame.pack(fill="both", expand=True, padx=16)
+        sb = tk.Scrollbar(frame, troughcolor=self.BG)
+        sb.pack(side="right", fill="y")
+        lb = tk.Listbox(frame, font=("Microsoft YaHei", 10),
+                        yscrollcommand=sb.set, bg=self.INPUT_BG,
+                        fg=self.INPUT_FG, selectbackground=self.LIST_SEL,
+                        relief="solid", bd=1, highlightthickness=0)
+        lb.pack(side="left", fill="both", expand=True)
+        sb.configure(command=lb.yview)
+
+        def refresh():
+            lb.delete(0, "end")
+            for t in self.cfg["tags"]:
+                lb.insert("end", ("★ " if t == self.current_tag else "   ") + t)
+
+        def add():
+            if self._add_tag(var.get()):
+                var.set("")
+                refresh()
+
+        def delete_sel():
+            sel = lb.curselection()
+            if not sel or sel[0] >= len(self.cfg["tags"]):
+                messagebox.showinfo("管理标签", "请先在列表里选中要删除的标签。",
+                                    parent=dlg)
+                return
+            name = self.cfg["tags"][sel[0]]
+            if not messagebox.askyesno(
+                    "删除标签", "删除标签「%s」？\n已保存记录里的这个标签不会改动。" % name,
+                    parent=dlg):
+                return
+            self.cfg["tags"].pop(sel[0])
+            if self.current_tag == name:
+                self.current_tag = ""
+            self.cfg["active_tag"] = self.current_tag
+            save_config(self.cfg)
+            self._render_tag_chips()
+            self._sync_tag_combo()
+            self._stats_refresh_safe()
+            refresh()
+
+        def rename_sel():
+            sel = lb.curselection()
+            if not sel or sel[0] >= len(self.cfg["tags"]):
+                return
+            old = self.cfg["tags"][sel[0]]
+            new = var.get().strip()[:16]
+            if not new:
+                messagebox.showinfo("管理标签",
+                                    "请先在上方输入框填写新名称，再点「改名选中」。",
+                                    parent=dlg)
+                return
+            if new == old:
+                return
+            if new in self.cfg["tags"]:
+                messagebox.showinfo("管理标签", "已存在同名标签。", parent=dlg)
+                return
+            self.cfg["tags"][sel[0]] = new
+            if self.current_tag == old:
+                self.current_tag = new
+            self.cfg["active_tag"] = self.current_tag
+            rows = load_sessions()
+            changed = False
+            for r in rows:
+                if r.get("tag") == old:
+                    r["tag"] = new
+                    changed = True
+            if changed:
+                save_sessions(rows)
+            save_config(self.cfg)
+            self._render_tag_chips()
+            self._sync_tag_combo()
+            self._stats_refresh_safe()
+            var.set("")
+            refresh()
+
+        erow = tk.Frame(dlg, bg=self.BG)
+        erow.pack(fill="x", padx=16, pady=(8, 4))
+        var = tk.StringVar()
+        ent = tk.Entry(erow, textvariable=var, font=("Microsoft YaHei", 10),
+                       bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid", bd=1,
+                       insertbackground=self.INK)
+        ent.pack(side="left", fill="x", expand=True)
+        ent.bind("<Return>", lambda e: add())
+        brow = tk.Frame(dlg, bg=self.BG)
+        brow.pack(fill="x", padx=16, pady=(0, 12))
+        for text, cmd in (("添加", add), ("改名选中", rename_sel),
+                          ("删除选中", delete_sel)):
+            b = tk.Button(brow, text=text, font=("Microsoft YaHei", 9),
+                          bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+                          cursor="hand2", command=cmd)
+            b.pack(side="left", padx=(0, 6))
+            self._hover(b, "neutral")
+        tk.Button(brow, text="关闭", font=("Microsoft YaHei", 9),
+                  bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+                  cursor="hand2", command=dlg.destroy).pack(side="right")
+        refresh()
+
+    def _stats_refresh_safe(self):
+        win = getattr(self, "_stats_win", None)
+        if win is None:
+            return
+        try:
+            if win.winfo_exists():
+                self._stats_refresh()
+        except Exception:
+            pass
+
+    def _sync_tag_combo(self):
+        cb = getattr(self, "_stats_tag_cb", None)
+        var = getattr(self, "_stats_tag_var", None)
+        if cb is None or var is None:
+            return
+        try:
+            if not cb.winfo_exists():
+                return
+            vals = ["全部"] + list(self.cfg["tags"])
+            try:
+                for r in load_sessions():
+                    tg = r.get("tag", "")
+                    if tg and tg not in vals:
+                        vals.append(tg)
+            except Exception:
+                pass
+            cb.configure(values=vals)
+            if var.get() not in vals:
+                var.set("全部")
+        except Exception:
+            pass
+
+    # ---------------- 临时放行（快捷暂停） ----------------
+    def start_quick_pause(self, minutes):
+        try:
+            minutes = int(minutes)
+        except (ValueError, TypeError):
+            minutes = 0
+        if minutes < 1 or minutes > 180:
+            messagebox.showwarning("临时放行", "请输入 1 - 180 之间的分钟数。",
+                                   parent=self.root)
+            return
+        if self.quick_until is not None:
+            messagebox.showinfo("临时放行", "已经在临时放行中了，可点「立即恢复」提前结束。",
+                                parent=self.root)
+            return
+        self.quick_prev_paused = self.paused
+        self.quick_total = minutes * 60.0
+        self.quick_until = time.monotonic() + self.quick_total
+        self.paused = True
+        self._freeze_streak()
+        self._freeze_distract()
+        self._close_popup()
+        log_event("quick_pause", "", self.quick_total)
+        self.trace("临时放行 %d 分钟，到点自动恢复（期间不判定分心）" % minutes)
+        self._sync_pause_button()
+        self._update_quick_label()
+
+    def start_quick_pause_custom(self):
+        try:
+            self.start_quick_pause(self.quick_min_var.get().strip())
+        except Exception:
+            self.start_quick_pause("")
+
+    def end_quick_pause(self, manual=False):
+        if self.quick_until is None:
+            return
+        used = max(0.0, self.quick_total
+                   - max(0.0, self.quick_until - time.monotonic()))
+        self.quick_until = None
+        self.paused = self.quick_prev_paused
+        if not self.paused:
+            self._resume_streak()
+        log_event("quick_pause_end", "", used)
+        self.trace("临时放行结束（%s），已%s" % (
+            fmt_dur(used), "手动恢复" if manual else "自动恢复看门"))
+        try:
+            winsound.MessageBeep(winsound.MB_OK)
+        except Exception:
+            pass
+        self._sync_pause_button()
+        self._update_quick_label()
+
+    def _update_quick_label(self):
+        try:
+            active = self.quick_until is not None
+            if not active:
+                self.lbl_quick.configure(
+                    text="接电话 / 倒水时一键放行，到点自动恢复", fg=self.GRAY)
+            else:
+                left = max(0.0, self.quick_until - time.monotonic())
+                self.lbl_quick.configure(
+                    text="临时放行中 · 剩余 %s（不判定分心）" % fmt_clock(left),
+                    fg=self.TEAL)
+            # 「立即恢复」只在放行期间可用，否则点了毫无反应，容易被当成坏了
+            self.btn_quick_resume.configure(
+                state=("normal" if active else "disabled"),
+                cursor=("hand2" if active else "arrow"))
+        except Exception:
+            pass
+
+    def _sync_pause_button(self):
+        try:
+            if self.quick_until is not None:
+                self.btn_pause.configure(
+                    text="临时放行中", bg=self.NEUTRAL, fg=self.NEUTRAL_FG,
+                    state="disabled", activebackground=self.NEUTRAL_HOVER)
+            elif self.paused:
+                self.btn_pause.configure(
+                    text=("继续专注" if self._started else "开始专注"),
+                    bg=self.GREEN, fg=self.ON_PRIMARY, state="normal",
+                    activebackground=self.SUCCESS_HOVER)
+            else:
+                self.btn_pause.configure(
+                    text="暂停看门", bg=self.CORAL, fg=self.ON_PRIMARY,
+                    state="normal", activebackground=self.PRIMARY_ACTIVE)
+        except Exception:
+            pass
+
+    # ---------------- 界面 ----------------
+    def _build_ui(self):
+        self.root = tk.Tk()
+        self.root.title(APP_NAME)
+        self.root.configure(bg=self.BG)
+        self.root.resizable(True, True)       # 允许自由放大 / 缩小
+        self.root.minsize(560, 420)           # 再小则靠滚动查看全部内容
+        self.root.report_callback_exception = self._tk_error
+        self._setup_styles()
+
+        # 可滚动内容区：窗口缩小时仍能滚动查看所有卡片
+        shell = tk.Frame(master=self.root, bg=self.BG)
+        shell.pack(fill="both", expand=True)
+        self.scroll_canvas = tk.Canvas(shell, bg=self.BG,
+                                       highlightthickness=0, bd=0)
+        self.scroll_canvas.pack(side="left", fill="both", expand=True)
+        self.scrollbar = tk.Scrollbar(shell, orient="vertical", width=9,
+                                      command=self.scroll_canvas.yview)
+        self.scrollbar.pack(side="right", fill="y")
+        self.scroll_canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.content = tk.Frame(self.scroll_canvas, bg=self.BG)
+        self._content_win = self.scroll_canvas.create_window(
+            (0, 0), window=self.content, anchor="nw")
+        self.content.bind("<Configure>", lambda e: self.scroll_canvas.configure(
+            scrollregion=self.scroll_canvas.bbox("all")))
+        self.scroll_canvas.bind("<Configure>", lambda e: self.scroll_canvas.itemconfig(
+            self._content_win, width=e.width))
+        self.scroll_canvas.bind_all("<MouseWheel>", self._on_wheel)
+
+        self._load_images()
+        if self.badge_img:
+            try:
+                self.root.iconphoto(True, self.badge_img)
+            except Exception:
+                pass
+
+        f_title = ("Microsoft YaHei", 11, "bold")
+        f_body = ("Microsoft YaHei", 10)
+        f_small = ("Microsoft YaHei", 9)
+
+        # ---- 顶部插画横幅 ----
+        self.banner = tk.Canvas(self.content, width=620, height=168,
+                                highlightthickness=0, bd=0, bg=self.BG)
+        self.banner.pack(fill="x")
+        self._banner_job = None
+        self._banner_scaled = None     # 缓存缩放后的 PhotoImage，防止被 GC
+        self.banner.bind("<Configure>", self._on_banner_resize)
+        self._paint_banner(620)
+
+        # ---- 计时卡片：进度环 + 数字 ----
+        tc = tk.Frame(self.content, bg=self.CARD,
+                      highlightbackground=self.BORDER, highlightthickness=1)
+        tc.pack(fill="x", padx=16, pady=(12, 8))
+
+        # 只留裸时钟：进度环的 arc 在极小 extent 下会被 Tk 渲染成整圈（第 2 秒全红）
+        ringbox = tk.Frame(tc, bg=self.CARD)
+        ringbox.pack(side="left", padx=(16, 12), pady=(14, 12))
+        self.lbl_clock = tk.Label(ringbox, text="00:00", width=6,
+                                  font=("Consolas", 33, "bold"),
+                                  bg=self.CARD, fg=self.CORAL, anchor="w")
+        self.lbl_clock.pack(anchor="w")
+        self.lbl_clock_sub = tk.Label(ringbox, text="未开始",
+                                      font=("Microsoft YaHei", 9),
+                                      bg=self.CARD, fg=self.GRAY, anchor="w")
+        self.lbl_clock_sub.pack(anchor="w", pady=(2, 0))
+        tk.Frame(tc, bg=self.TRACK, width=1).pack(side="left", fill="y",
+                                                  pady=16)
+
+        right = tk.Frame(tc, bg=self.CARD)
+        right.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=12)
+        self.lbl_ring_state = tk.Label(right, text="连续专注", font=f_small,
+                                       bg=self.CARD, fg=self.GRAY, anchor="w")
+        self.lbl_ring_state.pack(fill="x")
+        self.lbl_streak = tk.Label(right, text="0 秒",
+                                   font=("Microsoft YaHei", 15, "bold"),
+                                   bg=self.CARD, fg=self.INK, anchor="w")
+        self.lbl_streak.pack(fill="x", pady=(0, 8))
+        self.lbl_total = tk.Label(right, text="本次累计专注  0 秒", font=f_body,
+                                  bg=self.CARD, fg=self.INK, anchor="w")
+        self.lbl_total.pack(fill="x")
+        tk.Label(right, text="完成番茄", font=f_small, bg=self.CARD,
+                 fg=self.GRAY, anchor="w").pack(fill="x", pady=(8, 0))
+        self.tomato_c = tk.Canvas(right, width=210, height=22, bg=self.CARD,
+                                  highlightthickness=0, bd=0)
+        self.tomato_c.pack(fill="x")
+        self.lbl_tomato_n = tk.Label(right, text="0 个", font=f_small,
+                                     bg=self.CARD, fg=self.GRAY, anchor="w")
+        self.lbl_tomato_n.pack(fill="x")
+
+        tk.Frame(tc, bg=self.TRACK, height=1).pack(fill="x", padx=14, pady=(4, 8))
+        prow = tk.Frame(tc, bg=self.CARD)
+        prow.pack(fill="x", padx=14, pady=(0, 2))
+        self.pomo_var = tk.BooleanVar(value=self.pomo_enabled)
+        tk.Checkbutton(prow, text="番茄钟周期", variable=self.pomo_var,
+                       font=f_body, bg=self.CARD, fg=self.INK,
+                       activebackground=self.CARD, selectcolor=self.CARD,
+                       command=self.on_pomo_toggle).pack(side="left")
+        self.lbl_pomo_hint = tk.Label(
+            prow,
+            text=("到点提醒 · 休息免打扰" if self.pomo_enabled else "关闭时只计时，不打断"),
+            font=f_small, bg=self.CARD, fg=self.GRAY)
+        self.lbl_pomo_hint.pack(side="right")
+
+        prow2 = tk.Frame(tc, bg=self.CARD)
+        prow2.pack(fill="x", padx=14, pady=(0, 12))
+        self.focus_min_var = tk.StringVar(value=str(self.pomo_focus_sec // 60))
+        self.break_min_var = tk.StringVar(value=str(self.pomo_break_sec // 60))
+        tk.Label(prow2, text="专注", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left")
+        sp1 = tk.Spinbox(prow2, from_=1, to=120, width=4, font=f_small,
+                         textvariable=self.focus_min_var, command=self.on_pomo_change,
+                         relief="solid", bd=1, justify="center")
+        sp1.pack(side="left", padx=(4, 2))
+        sp1.bind("<FocusOut>", lambda e: self.on_pomo_change())
+        tk.Label(prow2, text="分", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left", padx=(0, 14))
+        tk.Label(prow2, text="休息", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left")
+        sp2 = tk.Spinbox(prow2, from_=1, to=60, width=4, font=f_small,
+                         textvariable=self.break_min_var, command=self.on_pomo_change,
+                         relief="solid", bd=1, justify="center")
+        sp2.pack(side="left", padx=(4, 2))
+        sp2.bind("<FocusOut>", lambda e: self.on_pomo_change())
+        tk.Label(prow2, text="分", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left")
+
+        # ---- 状态卡片 ----
+        sc = tk.Frame(self.content, bg=self.CARD,
+                      highlightbackground=self.BORDER, highlightthickness=1)
+        sc.pack(fill="x", padx=16, pady=(2, 8))
+        top = tk.Frame(sc, bg=self.CARD)
+        top.pack(fill="x", padx=14, pady=(10, 0))
+        self.lbl_state = tk.Label(top, text="已暂停",
+                                  font=("Microsoft YaHei", 15, "bold"),
+                                  bg=self.CARD, fg=self.GRAY, anchor="w")
+        self.lbl_state.pack(side="left")
+        self.lbl_reason = tk.Label(top, text="点「开始专注」启动",
+                                   font=f_small, bg=self.CARD,
+                                   fg=self.GRAY, anchor="e")
+        self.lbl_reason.pack(side="right")
+        self.lbl_window = tk.Label(sc, text="当前窗口：—", font=f_body,
+                                   bg=self.CARD, fg=self.INK, anchor="w",
+                                   wraplength=560, justify="left")
+        self.lbl_window.pack(fill="x", padx=14, pady=(6, 2))
+        self.lbl_judge = tk.Label(sc, text="判定：—", font=f_small, bg=self.CARD,
+                                  fg=self.GRAY, anchor="w")
+        self.lbl_judge.pack(fill="x", padx=14, pady=(0, 10))
+
+        # ---- 控制行 ----
+        row = tk.Frame(self.content, bg=self.BG)
+        row.pack(fill="x", padx=16, pady=(2, 8))
+        self.btn_pause = tk.Button(row, text="开始专注", font=f_body, width=12,
+                                   bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
+                                   activebackground=self.SUCCESS_HOVER, cursor="hand2",
+                                   command=self.toggle_pause)
+        self.btn_pause.pack(side="left")
+        tk.Button(row, text="退出", font=f_body, width=8, bg=self.NEUTRAL, fg=self.INK,
+                  relief="flat", cursor="hand2",
+                  command=self.request_quit).pack(side="left", padx=8)
+        tk.Button(row, text="我的数据", font=f_body, width=10, bg=self.TEAL,
+                  fg=self.ON_PRIMARY, relief="flat", cursor="hand2",
+                  activebackground=self.TEAL,
+                  command=self.open_stats).pack(side="left", padx=(0, 8))
+        _h = tk.Button(row, text="使用说明", font=f_body, width=10,
+                       bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+                       activebackground=self.NEUTRAL_HOVER, cursor="hand2",
+                       command=self.open_manual)
+        _h.pack(side="left", padx=(0, 8))
+        self._hover(_h, "neutral")
+        tk.Label(row, text=f"阈值 {self.threshold} 秒 · 每 {self.poll} 秒检测",
+                 font=f_small, bg=self.BG, fg=self.GRAY).pack(side="right")
+
+        # ---- 临时放行（快捷暂停） ----
+        qc = tk.Frame(self.content, bg=self.CARD,
+                      highlightbackground=self.BORDER, highlightthickness=1)
+        qc.pack(fill="x", padx=16, pady=(2, 8))
+        qh = tk.Frame(qc, bg=self.CARD)
+        qh.pack(fill="x", padx=14, pady=(10, 4))
+        tk.Label(qh, text="临时放行", font=f_title, bg=self.CARD,
+                 fg=self.INK).pack(side="left")
+        self.lbl_quick = tk.Label(
+            qh, text="接电话 / 倒水时一键放行，到点自动恢复",
+            font=f_small, bg=self.CARD, fg=self.GRAY)
+        self.lbl_quick.pack(side="right")
+        qrow = tk.Frame(qc, bg=self.CARD)
+        qrow.pack(fill="x", padx=14, pady=(0, 4))
+        for _m in (5, 10, 15, 30):
+            _b = tk.Button(qrow, text="%d 分钟" % _m, font=f_small, width=9,
+                           bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+                           activebackground=self.NEUTRAL_HOVER, cursor="hand2",
+                           command=lambda mm=_m: self.start_quick_pause(mm))
+            _b.pack(side="left", padx=(0, 6))
+            self._hover(_b, "neutral")
+        crow = tk.Frame(qc, bg=self.CARD)
+        crow.pack(fill="x", padx=14, pady=(2, 12))
+        tk.Label(crow, text="自定义", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left")
+        self.quick_min_var = tk.StringVar(value="20")
+        _e = tk.Entry(crow, textvariable=self.quick_min_var, font=f_small, width=5,
+                      bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid", bd=1,
+                      justify="center", insertbackground=self.INK)
+        _e.pack(side="left", padx=(6, 2))
+        tk.Label(crow, text="分钟", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left", padx=(0, 8))
+        _b = tk.Button(crow, text="开始放行", font=f_small, width=10,
+                       bg=self.TEAL, fg=self.ON_PRIMARY, relief="flat",
+                       activebackground=self.PRIMARY_HOVER, cursor="hand2",
+                       command=self.start_quick_pause_custom)
+        _b.pack(side="left", padx=(0, 6))
+        self._hover(_b, "teal")
+        self.btn_quick_resume = tk.Button(
+            crow, text="立即恢复", font=f_small, width=10,
+            bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+            activebackground=self.NEUTRAL_HOVER, cursor="hand2",
+            command=lambda: self.end_quick_pause(True))
+        self.btn_quick_resume.pack(side="left")
+        self._hover(self.btn_quick_resume, "neutral")
+        self._update_quick_label()      # 初始就按「未放行」渲染，否则按钮可点但毫无反应
+
+        # ---- 本次标签 ----
+        gc = tk.Frame(self.content, bg=self.CARD,
+                      highlightbackground=self.BORDER, highlightthickness=1)
+        gc.pack(fill="x", padx=16, pady=(2, 8))
+        gh = tk.Frame(gc, bg=self.CARD)
+        gh.pack(fill="x", padx=14, pady=(10, 4))
+        tk.Label(gh, text="本次标签", font=f_title, bg=self.CARD,
+                 fg=self.INK).pack(side="left")
+        tk.Label(gh, text="记录会带上标签，可在「我的数据」按标签查看",
+                 font=f_small, bg=self.CARD, fg=self.GRAY).pack(side="right")
+        self.tag_row = tk.Frame(gc, bg=self.CARD)
+        self.tag_row.pack(fill="x", padx=14, pady=(0, 10))
+        self._render_tag_chips()
+
+        # ---- 外观与隐私 ----
+        ac = tk.Frame(self.content, bg=self.CARD,
+                      highlightbackground=self.BORDER, highlightthickness=1)
+        ac.pack(fill="x", padx=16, pady=(2, 8))
+        ah = tk.Frame(ac, bg=self.CARD)
+        ah.pack(fill="x", padx=14, pady=(10, 6))
+        tk.Label(ah, text="外观与隐私", font=f_title, bg=self.CARD,
+                 fg=self.INK).pack(side="left")
+        tk.Label(ah, text="切换即时生效 · 本地保存", font=f_small,
+                 bg=self.CARD, fg=self.GRAY).pack(side="right")
+        trow = tk.Frame(ac, bg=self.CARD)
+        trow.pack(fill="x", padx=14, pady=(0, 8))
+        tk.Label(trow, text="主题", font=f_small, bg=self.CARD,
+                 fg=self.GRAY, width=6, anchor="w").pack(side="left")
+        self._theme_var = tk.StringVar(value=self.theme["name"])
+        for _key in THEME_ORDER:
+            _rb = tk.Radiobutton(
+                trow, text=THEMES[_key]["label"], variable=self._theme_var,
+                value=_key, indicatoron=0, width=13, font=f_small,
+                bg=self.NEUTRAL, fg=self.NEUTRAL_FG, selectcolor=self.CORAL,
+                activebackground=self.NEUTRAL_HOVER, relief="flat", bd=0,
+                cursor="hand2", command=self.on_theme_change)
+            _rb.pack(side="left", padx=(0, 6), pady=2)
+            self._hover(_rb, "neutral")
+        prow = tk.Frame(ac, bg=self.CARD)
+        prow.pack(fill="x", padx=14, pady=(0, 12))
+        self.privacy_var = tk.BooleanVar(
+            value=bool(self.cfg["privacy_process_only"]))
+        tk.Checkbutton(prow, text="日志只记进程名（隐藏窗口标题）",
+                       variable=self.privacy_var, font=f_small,
+                       bg=self.CARD, fg=self.INK, activebackground=self.CARD,
+                       selectcolor=self.CARD,
+                       command=self.on_privacy_change).pack(side="left")
+        tk.Label(prow, text="轮转上限", font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left", padx=(14, 4))
+        self.log_kb_var = tk.StringVar(value=str(self.cfg["log_max_kb"]))
+        _sp = tk.Spinbox(prow, from_=64, to=8192, increment=64, width=6,
+                         textvariable=self.log_kb_var, font=f_small,
+                         bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid",
+                         bd=1, justify="center", command=self.on_log_kb_change)
+        _sp.pack(side="left")
+        _sp.bind("<FocusOut>", lambda e: self.on_log_kb_change())
+        tk.Label(prow, text="KB · 超限自动归档 .1/.2/.3", font=f_small,
+                 bg=self.CARD, fg=self.GRAY).pack(side="left", padx=(6, 0))
+
+        # ---- 模式区 ----
+        mode = tk.LabelFrame(self.content, text=" 模式 ", font=f_title, bg=self.BG,
+                             fg=self.INK, padx=10, pady=6)
+        mode.pack(fill="x", padx=16, pady=(2, 8))
+        self.mode_var = tk.IntVar(value=0)
+        tk.Radiobutton(mode, text="智能判定（按软件 / 内容识别）", variable=self.mode_var,
+                       value=0, font=f_body, bg=self.BG, fg=self.INK,
+                       activebackground=self.BG, selectcolor=self.BG,
+                       command=self.on_mode_change).pack(anchor="w")
+        tk.Radiobutton(mode, text="聚焦模式（只认锁定的那个窗口）", variable=self.mode_var,
+                       value=1, font=f_body, bg=self.BG, fg=self.INK,
+                       activebackground=self.BG, selectcolor=self.BG,
+                       command=self.on_mode_change).pack(anchor="w")
+        self.lbl_target = tk.Label(mode, text="聚焦目标：未锁定", font=f_small,
+                                   bg=self.BG, fg=self.GRAY, anchor="w", wraplength=490)
+        self.lbl_target.pack(fill="x", pady=(4, 4))
+        mrow = tk.Frame(mode, bg=self.BG)
+        mrow.pack(fill="x")
+        tk.Button(mrow, text="锁定刚才的窗口", font=f_small, width=16, bg=self.NEUTRAL,
+                  fg=self.INK, relief="flat", cursor="hand2",
+                  command=self.lock_last).pack(side="left")
+        tk.Button(mrow, text="更换目标...", font=f_small, width=13, bg=self.NEUTRAL,
+                  fg=self.INK, relief="flat", cursor="hand2",
+                  command=self.open_picker).pack(side="left", padx=6)
+        tk.Button(mrow, text="清除聚焦", font=f_small, width=10, bg=self.NEUTRAL,
+                  fg=self.INK, relief="flat", cursor="hand2",
+                  command=self.clear_focus).pack(side="left")
+
+        # ---- 误判纠正 ----
+        learn = tk.LabelFrame(self.content, text=" 误判纠正 ", font=f_title, bg=self.BG,
+                              fg=self.INK, padx=10, pady=6)
+        learn.pack(fill="x", padx=16, pady=(2, 8))
+        lrow = tk.Frame(learn, bg=self.BG)
+        lrow.pack(fill="x")
+        tk.Button(lrow, text="这一刻算学习", font=("Microsoft YaHei", 10, "bold"),
+                  width=15, bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
+                  activebackground=self.SUCCESS_HOVER, cursor="hand2",
+                  command=self.open_learn_dialog).pack(side="left")
+        tk.Button(lrow, text="管理规则", font=f_small, width=10, bg=self.NEUTRAL,
+                  fg=self.INK, relief="flat", cursor="hand2",
+                  command=self.open_rules).pack(side="left", padx=6)
+        self.lbl_rules = tk.Label(lrow, text="", font=f_small, bg=self.BG, fg=self.GRAY)
+        self.lbl_rules.pack(side="left", padx=8)
+
+        # ---- 统计 ----
+        stat = tk.LabelFrame(self.content, text=" 本次统计 ", font=f_title, bg=self.BG,
+                             fg=self.INK, padx=10, pady=5)
+        stat.pack(fill="x", padx=16, pady=(2, 6))
+        self.lbl_stats = tk.Label(stat, text="弹窗 0 次 · 及时回归 0 次 · 累计分心 0 秒",
+                                  font=f_body, bg=self.BG, fg=self.INK, anchor="w")
+        self.lbl_stats.pack(fill="x")
+
+        self.lbl_footer = tk.Label(self.content, text="日志：focus_log.csv", font=f_small,
+                                   bg=self.BG, fg=self.GRAY, anchor="w")
+        self.lbl_footer.pack(fill="x", padx=18, pady=(2, 4))
+
+        # 按实际内容高度定初始窗口；用户上次调整过则恢复其尺寸
+        self.root.update_idletasks()
+        req_h = self.content.winfo_reqheight() + 24
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        w, h = 620, min(req_h, max(420, sh - 40))
+        cw, ch = self.cfg.get("win_w"), self.cfg.get("win_h")
+        if (isinstance(cw, int) and isinstance(ch, int)
+                and 560 <= cw <= min(1600, sw)
+                and 420 <= ch <= min(1400, sh)):
+            w, h = cw, ch
+        self.root.geometry("%dx%d+%d+%d" % (
+            w, h, (sw - w) // 2, max(0, (sh - h) // 2 - 20)))
+
+        self.root.protocol("WM_DELETE_WINDOW", self.request_quit)
+        self._refresh_rules()
+        self._draw_timer()
+
+    # ---------------- 计时 / 番茄钟 ----------------
+    def _load_images(self):
+        """加载本地插画；Pillow 不可用时退回 tk 原生 PhotoImage。"""
+        self.banner_img = None
+        self.badge_img = None
+        try:
+            from PIL import Image, ImageTk
+            if os.path.isfile(BANNER_PNG):
+                self.banner_img = ImageTk.PhotoImage(Image.open(BANNER_PNG))
+            if os.path.isfile(BADGE_PNG):
+                self.badge_img = ImageTk.PhotoImage(
+                    Image.open(BADGE_PNG).resize((46, 46), Image.LANCZOS))
+            return
+        except Exception:
+            pass
+        try:
+            if os.path.isfile(BANNER_PNG):
+                self.banner_img = tk.PhotoImage(file=BANNER_PNG)
+            if os.path.isfile(BADGE_PNG):
+                self.badge_img = tk.PhotoImage(file=BADGE_PNG).subsample(3, 3)
+        except Exception:
+            pass
+
+    def _draw_ring(self, frac, color, main, sub):
+        """进度环已移除，只保留裸时钟（Tk 的 arc 在极小 extent 会画成整圈）。"""
+        try:
+            if self.lbl_clock.cget("text") != main:
+                self.lbl_clock.configure(text=main)
+            if self.lbl_clock.cget("fg") != color:
+                self.lbl_clock.configure(fg=color)
+            if self.lbl_clock_sub.cget("text") != sub:
+                self.lbl_clock_sub.configure(text=sub)
+        except Exception:
+            pass
+
+    def _draw_tomatoes(self, n, force=False):
+        if not force and n == getattr(self, "_last_tomato_n", None):
+            return
+        self._last_tomato_n = n
+        c = self.tomato_c
+        c.delete("all")
+        shown = min(n, 8)
+        for i in range(8):
+            x = 6 + i * 25
+            c.create_oval(x, 5, x + 17, 21,
+                          fill=(self.CORAL if i < shown else self.TRACK), outline="")
+            if i < shown:
+                c.create_oval(x + 5, 3, x + 13, 9, fill=self.GREEN, outline="")
+        self.lbl_tomato_n.configure(
+            text=("%d 个" % n) if n <= 8 else ("8 + %d 个" % (n - 8)))
+
+    def _draw_timer(self):
+        now = time.monotonic()
+        streak = (self.streak_frozen if self.streak_frozen is not None
+                  else ((now - self.study_since)
+                        if self.study_since is not None else 0.0))
+        has_streak = ((self.streak_frozen is not None and self.streak_frozen > 0)
+                      or self.study_since is not None)
+        span = self.pomo_focus_sec or 1500
+        if self.pomo_enabled and self.pomo_phase == "break":
+            left = max(0, self.pomo_break_sec - self.pomo_elapsed)
+            frac = self.pomo_elapsed / self.pomo_break_sec
+            main, sub, color = fmt_clock(left), "休息 · 剩余", self.TEAL
+            phase = "番茄钟 · 休息中"
+        elif self.pomo_enabled:
+            left = max(0, self.pomo_focus_sec - self.pomo_elapsed)
+            frac = self.pomo_elapsed / self.pomo_focus_sec
+            main, sub, color = fmt_clock(left), "专注 · 剩余", self.CORAL
+            phase = "番茄钟 · 专注中"
+        else:
+            # 未进入专注时显示「本次看门」有效运行时长（排除暂停）
+            shown = streak if has_streak else self.watch_elapsed
+            sub = "连续专注" if has_streak else "本次看门"
+            phase = "连续专注" if has_streak else "看门中"
+            frac = (shown % span) / span
+            main, color = fmt_clock(shown), self.CORAL
+        if self.paused:
+            # 暂停时一切冻结：数字停住、环变灰、明确标注状态
+            color, sub, phase = self.GRAY, "已暂停", "已暂停（计时已冻结）"
+        self._draw_ring(frac, color, main, sub)
+        self.lbl_ring_state.configure(text=phase)
+        self.lbl_streak.configure(text=fmt_dur(streak))
+        self.lbl_total.configure(text="本次累计专注  %s" % fmt_dur(self.study_total))
+        self._draw_tomatoes(self.stat_tomatoes)
+
+    # ---------------- 1 秒 UI 计时 / 自适应 ----------------
+    def _tick(self):
+        """每秒刷新计时显示并推进番茄钟；与 2 秒判定轮询解耦。"""
+        if self._stopped:
+            return
+        try:
+            now = time.monotonic()
+            delta = max(0.0, min(now - self.last_pomo_tick, 5.0))
+            self.last_pomo_tick = now
+            if self.quick_until is not None:
+                if now >= self.quick_until:
+                    self.end_quick_pause(False)
+                else:
+                    self._update_quick_label()
+            if not self.paused:
+                # 只在运行时累计：暂停期间不计时，进度环 / 已运行 / 看门时长全部冻结
+                self.watch_elapsed += delta
+                if self.pomo_enabled:
+                    # 番茄钟按墙上时间走：当前看的是哪个窗口都照常倒计时
+                    self._advance_pomo(delta, True, True)
+            self._draw_timer()
+            self._update_footer()
+        except Exception:
+            append_file(ERROR_LOG, "\n[%s] tick error\n%s" % (
+                datetime.datetime.now(), traceback.format_exc()))
+        finally:
+            if not self._stopped:
+                try:
+                    self.root.after(1000, self._tick)
+                except Exception:
+                    pass
+
+    def _on_wheel(self, event):
+        """窗口缩小时用鼠标滚轮滚动内容区；子窗口滚轮不串到主界面。"""
+        try:
+            if not self.root.winfo_exists():
+                return
+            # bind_all 会收到所有 Toplevel 的滚轮事件。只放行主内容区
+            # （content / canvas / scrollbar）的控件链，避免「我的数据」
+            # 表格或编辑框滚动时把主界面一起滚了。
+            w = event.widget
+            allowed = (self.content, self.scroll_canvas, self.scrollbar)
+            while w is not None and w not in allowed:
+                w = getattr(w, "master", None)
+            if w is None:
+                return
+            self.scroll_canvas.yview_scroll(
+                -1 if event.delta > 0 else 1, "units")
+        except Exception:
+            pass
+
+    def _paint_banner(self, w):
+        """按当前宽度重绘横幅：插画等比铺满居中裁切，文字左右贴边。"""
+        c = self.banner
+        c.delete("all")
+        try:
+            from PIL import Image, ImageTk
+            base = getattr(self, "_banner_base", None)
+            if base is None:
+                base = Image.open(BANNER_PNG).convert("RGB")
+                self._banner_base = base       # 缓存解码结果，拖动窗口时不再重复读盘
+            bh = 168
+            ratio = max(w / base.width, bh / base.height)
+            nw = max(1, int(base.width * ratio))
+            nh = max(1, int(base.height * ratio))
+            scaled = base.resize((nw, nh), Image.LANCZOS)
+            left = max(0, (nw - w) // 2)
+            top = max(0, (nh - bh) // 2)
+            tile = scaled.crop((left, top, left + w, top + bh))
+            if self.theme["name"] == "dark":
+                tile = Image.blend(tile, Image.new("RGB", tile.size,
+                                                self.theme["bg"]), 0.42)
+            self._banner_scaled = ImageTk.PhotoImage(tile)
+            c.create_image(0, 0, anchor="nw", image=self._banner_scaled)
+        except Exception:
+            try:
+                if self.banner_img is not None:
+                    c.create_image((w - 620) // 2, 0, anchor="nw",
+                                   image=self.banner_img)
+            except Exception:
+                pass
+        c.create_text(22, 28, text="专注看门狗",
+                      font=("Microsoft YaHei", 17, "bold"),
+                      fill=self.BANNER_INK, anchor="w")
+        c.create_text(22, 54, text="FOCUS GUARD  ·  专注计时",
+                      font=("Microsoft YaHei", 9), fill=self.BANNER_SUB, anchor="w")
+        c.create_text(w - 22, 30, text="纯本地 · 不截屏 · 不联网",
+                      font=("Microsoft YaHei", 9), fill=self.BANNER_SUB, anchor="e")
+
+    def _on_banner_resize(self, event):
+        """拖动窗口时防抖重绘横幅，并让长文本随宽度换行。"""
+        if event.width < 2:
+            return
+        w = int(event.width)
+        if self._banner_job is not None:
+            try:
+                self.banner.after_cancel(self._banner_job)
+            except Exception:
+                pass
+
+        def repaint():
+            self._banner_job = None
+            try:
+                self._paint_banner(w)
+            except Exception:
+                pass
+
+        self._banner_job = self.banner.after(70, repaint)
+        try:
+            self.lbl_window.configure(wraplength=max(300, w - 60))
+            self.lbl_target.configure(wraplength=max(280, w - 130))
+        except Exception:
+            pass
+
+    def on_pomo_toggle(self):
+        self.pomo_enabled = bool(self.pomo_var.get())
+        self.cfg["pomo_enabled"] = self.pomo_enabled
+        save_config(self.cfg)
+        self.pomo_phase = "focus"
+        self.pomo_elapsed = 0.0
+        self.lbl_pomo_hint.configure(
+            text="到点提醒 · 休息免打扰" if self.pomo_enabled else "关闭时只计时，不打断")
+        self.trace("番茄钟周期：" + ("开启" if self.pomo_enabled else "关闭"))
+        self._draw_timer()
+
+    def on_pomo_change(self):
+        try:
+            f = max(1, min(120, int(self.focus_min_var.get())))
+            b = max(1, min(60, int(self.break_min_var.get())))
+        except (ValueError, tk.TclError):
+            return
+        self.pomo_focus_sec, self.pomo_break_sec = f * 60, b * 60
+        self.cfg["pomo_focus_min"], self.cfg["pomo_break_min"] = f, b
+        save_config(self.cfg)
+        self._draw_timer()
+
+    def _advance_pomo(self, delta, study_tick, wall_tick):
+        if not self.pomo_enabled:
+            return
+        if self.pomo_phase == "focus":
+            if study_tick:
+                self.pomo_elapsed += delta
+            if self.pomo_elapsed >= self.pomo_focus_sec:
+                self._pomo_finish_focus()
+        else:
+            if wall_tick:
+                self.pomo_elapsed += delta
+            if self.pomo_elapsed >= self.pomo_break_sec:
+                self._pomo_finish_break()
+
+    def _pomo_notice(self, title, msg):
+        """非阻塞阶段提示：不 grab_set、不 wait_window，主循环照常轮询。"""
+        try:
+            t = self.theme
+            win = tk.Toplevel(self.root)
+            win.title(title)
+            win.attributes("-topmost", True)
+            win.configure(bg=t["card"])
+            win.resizable(False, False)
+            win.geometry("360x176+%d+%d" % (
+                win.winfo_screenwidth() // 2 - 180,
+                win.winfo_screenheight() // 2 - 88))
+            tk.Label(win, text=title, font=("Microsoft YaHei", 14, "bold"),
+                     bg=t["card"], fg=t["primary"]).pack(pady=(22, 6))
+            tk.Label(win, text=msg, font=("Microsoft YaHei", 10),
+                     bg=t["card"], fg=t["ink"]).pack(padx=24, pady=(0, 12))
+            tk.Button(win, text="知道了", font=("Microsoft YaHei", 9),
+                      bg=t["primary"], fg=t["on_primary"], relief="flat",
+                      padx=18, pady=5, cursor="hand2",
+                      command=win.destroy).pack(pady=(0, 18))
+
+            def auto_close():
+                try:
+                    if win.winfo_exists():
+                        win.destroy()
+                except Exception:
+                    pass
+
+            win.after(8000, auto_close)
+        except Exception:
+            pass
+
+    def _pomo_finish_focus(self):
+        self.stat_tomatoes += 1
+        self.pomo_phase = "break"
+        self.pomo_elapsed = 0.0
+        log_event("pomo_break_start", "", self.pomo_focus_sec)
+        self.trace("完成 1 个番茄，进入 %d 分钟休息" % (self.pomo_break_sec // 60))
+        beep()
+        self._pomo_notice("专注完成", "完成 1 个番茄。\n休息 %d 分钟，期间不判定分心。"
+                          % (self.pomo_break_sec // 60))
+
+    def _pomo_finish_break(self):
+        self.pomo_phase = "focus"
+        self.pomo_elapsed = 0.0
+        log_event("pomo_focus_start", "", 0)
+        self.trace("休息结束，开始下一个番茄")
+        beep()
+        self._pomo_notice("休息结束", "开始下一个专注时段吧。")
+
+    def _tk_error(self, exc, val, tb):
+        append_file(ERROR_LOG, "\n[%s] Tk callback error\n%s" % (
+            datetime.datetime.now(), "".join(traceback.format_exception(exc, val, tb))))
+
+    def trace(self, msg):
+        line = "[%s] %s\n" % (datetime.datetime.now().strftime("%H:%M:%S"), msg)
+        append_file(APP_LOG, line)
+        self._last_trace = msg[:60]
+        self._update_footer()
+
+    def _update_footer(self):
+        """底部状态统一由计时链刷新，避免 trace 与计时互相覆盖。"""
+        try:
+            self.lbl_footer.configure(
+                text="%s   ·   已运行 %s" % (
+                    getattr(self, "_last_trace", "") or "日志：focus_log.csv",
+                    fmt_clock(self.watch_elapsed)))
+        except Exception:
+            pass
+
+    # ---------------- 主循环 ----------------
+    def _freeze_streak(self, now=None):
+        """非学习状态（豁免 / 待机 / 休息 / 暂停）冻结连续专注，
+        避免锁屏一夜后回来显示「连续专注 8 小时」。"""
+        if self.streak_frozen is None and self.study_since is not None:
+            self.streak_frozen = max(0.0, (now or time.monotonic()) - self.study_since)
+            self.study_since = None
+
+    def _resume_streak(self, now=None):
+        """回到学习窗口时恢复冻结的连续专注（接着走，不清零）。"""
+        if self.streak_frozen is not None:
+            now = now or time.monotonic()
+            self.study_since = ((now - self.streak_frozen)
+                                if self.streak_frozen > 0 else None)
+            self.streak_frozen = None
+
+    def _freeze_distract(self):
+        """豁免 / 忽略 / 暂停 / 目标丢失时冻结分心计时，不累计、不弹窗。"""
+        if self.distract_start is not None:
+            self.distract_accum += time.monotonic() - self.distract_start
+            self.distract_start = None
+
+    def _distract_elapsed(self):
+        d = self.distract_accum
+        if self.distract_start is not None:
+            d += time.monotonic() - self.distract_start
+        return d
+
+    def _end_distract(self, as_study=False, corrected=False):
+        """一轮分心结束（回到学习 / 被拉回 / 判定改判为学习）。
+
+        corrected=True 表示用户明确说「这是在学」：本轮整段不计入分心，
+        也不算「及时回归」，避免把学习时间记成分心。
+        """
+        d = self._distract_elapsed()
+        if d > 0:
+            if corrected:
+                self.trace("本轮已改判为学习（%s 不计入分心）" % fmt_dur(d))
+            elif as_study and d < self.threshold and self.popup is None:
+                self.stat_silent += 1
+                log_event("silent_return", self.distract_app, d)
+            else:
+                self.stat_distracted_sec += d
+        self.distract_start = None
+        self.distract_accum = 0.0
+        self.distract_app = ""
+        self.distract_info = None
+
+    def check(self):
+        """轮询入口：任何异常都必须重新调度，否则看门狗静默停摆。"""
+        try:
+            self._check_once()
+        except Exception:
+            append_file(ERROR_LOG, "\n[%s] check error\n%s" % (
+                datetime.datetime.now(), traceback.format_exc()))
+            try:
+                self.trace("检测异常已恢复（详见 error.log）")
+            except Exception:
+                pass
+        finally:
+            if not self._stopped:
+                try:
+                    self.root.after(self.poll * 1000, self.check)
+                except Exception:
+                    pass
+
+    def _check_once(self):
+        info = get_foreground_info()
+        state, reason = classify(info, self.cfg, self.focus)
+        now = time.monotonic()
+        delta = max(0.0, min(now - self.last_tick, 15.0))  # 防休眠 / 弹窗阻塞后跳变
+        self.last_tick = now
+
+        # 弹窗被置顶拉到前台后，前台窗口就是它自己（自身 PID -> exempt）。
+        # 若按普通豁免处理会冻结分心计时，弹窗上的「已分心 X 秒」就停住不动了。
+        # 因此：弹窗开着且前台是自身窗口时跳过本次采样，让计时继续走；
+        # 只有用户主动切回主界面才视为「回来学习」，自动收掉弹窗。
+        if self.popup is not None and state == "exempt":
+            try:
+                root_hwnd = int(self.root.winfo_id())
+            except Exception:
+                root_hwnd = None
+            if root_hwnd is not None and info["hwnd"] == root_hwnd:
+                self._end_distract(as_study=False)
+                self._close_popup()
+                self._set_state("专注中", "已回到看门狗界面，本轮分心结束",
+                                self.GREEN, info, "已回到学习")
+            return
+
+        if state in ("study", "distract") and info.get("title"):
+            self.last_external = info
+
+        pomo_break = self.pomo_enabled and self.pomo_phase == "break" and not self.paused
+        study_tick = (state == "study") and not self.paused and not pomo_break
+
+        # 番茄钟推进已移到 1 秒 UI tick（按墙上时间走，像真计时器）；
+        # 此处只保留基于判定结果的专注时长累计，避免双重计时。
+
+        if study_tick:
+            self.study_total += delta
+            # 关闭周期时：连续专注每满一个周期折算一个番茄（不打断）
+            if not self.pomo_enabled and self.study_since is not None:
+                n = int((now - self.study_since) // self.pomo_focus_sec)
+                if n > self.streak_tomato_mark:
+                    self.stat_tomatoes += n - self.streak_tomato_mark
+                    self.streak_tomato_mark = n
+
+        if pomo_break:
+            self._freeze_distract()
+            self._freeze_streak(now)
+            left = max(0, self.pomo_break_sec - self.pomo_elapsed)
+            self._set_state("休息中",
+                            "番茄钟休息中 · 剩余 %s，不判定分心" % fmt_clock(left),
+                            self.TEAL, info, "休息中（免打扰）")
+        elif self.paused:
+            self._freeze_distract()
+            self._freeze_streak(now)
+            if self.quick_until is not None:
+                left = max(0.0, self.quick_until - now)
+                self._set_state(
+                    "已放行", "临时放行中 · 剩余 %s，到点自动恢复" % fmt_clock(left),
+                    self.TEAL, info, "临时放行（免打扰）")
+            else:
+                hint = ("点「继续专注」恢复，当前不判定分心、不计时" if self._started
+                        else "点「开始专注」启动，当前不判定分心、不计时")
+                self._set_state("已暂停", hint, self.GRAY, info, "已暂停")
+        elif state == "exempt":
+            self._freeze_distract()
+            self._freeze_streak(now)
+            self._set_state("专注中", "自身界面，已自动豁免（不会对自己弹窗）",
+                            self.GREEN, info, reason)
+        elif state == "ignore":
+            self._freeze_distract()
+            self._freeze_streak(now)
+            self._set_state("待机", reason, self.GRAY, info, reason)
+        elif state == "focus_lost":
+            self._freeze_distract()
+            self._freeze_streak(now)
+            self._set_state("目标已丢失", "聚焦窗口已关闭，看门已暂停，请重新锁定目标",
+                            self.ORANGE, info, reason)
+        elif state == "study":
+            if self.distract_start is not None or self.distract_accum > 0:
+                self._end_distract(as_study=True)
+                if self.popup is not None:
+                    self._close_popup()
+            self._resume_streak(now)
+            if self.study_since is None:
+                self.study_since = now
+                self.streak_tomato_mark = 0
+            self._set_state("专注中", reason, self.GREEN, info, reason)
+        else:  # distract
+            self.streak_frozen = None       # 真正分心：连续专注打断
+            if self.study_since is not None:
+                self.study_since = None
+                self.streak_tomato_mark = 0
+            if self.distract_start is None:
+                self.distract_start = now
+                self.distract_app = (info["proc"] or "未知程序"
+                                     if LOG_SETTINGS["process_only"]
+                                     else info["proc"] or info["title"] or "未知程序")
+                self.distract_info = info
+                self.trace("离开学习 -> %s" % self.safe(self.distract_app[:60]))
+            d = self._distract_elapsed()
+            self._set_state("分心中", "%s · 已 %s" % (reason, fmt_dur(d)),
+                            self.RED, info, reason)
+            if self.popup is None and d >= self.threshold:
+                self.show_popup(d)
+
+    def _set_state(self, text, reason, color, info, judge_reason):
+        self.lbl_state.configure(text=text, fg=color)
+        self.lbl_reason.configure(text=reason)
+        ext = self.last_external
+        if ext and ext.get("title"):
+            t = ext["title"]
+            if len(t) > 62:
+                t = t[:62] + "…"
+            self.lbl_window.configure(text="当前窗口：%s  [%s]" % (t, ext.get("proc") or "?"))
+        else:
+            self.lbl_window.configure(text="当前窗口：—")
+        self.lbl_judge.configure(text="判定：%s" % judge_reason)
+        self.lbl_stats.configure(
+            text="弹窗 %d 次 · 及时回归 %d 次 · 累计分心 %s · 运行 %s" % (
+                self.stat_popups, self.stat_silent,
+                fmt_dur(self.stat_distracted_sec),
+                fmt_dur(self.watch_elapsed)))
+        self._draw_timer()
+        self.last_state, self.last_reason = text, reason
+
+    # ---------------- 弹窗 ----------------
+    def show_popup(self, dur):
+        self.stat_popups += 1
+        log_event("popup", self.distract_app, dur)
+        self.trace("分心 %s，弹窗拉回" % fmt_dur(dur))
+        beep()
+
+        t = self.theme
+        win = tk.Toplevel(self.root)
+        win.title("分心提醒")
+        win.attributes("-topmost", True)
+        win.configure(bg=t["popup_bg"])
+        if self.badge_img:
+            try:
+                win.iconphoto(True, self.badge_img)
+            except Exception:
+                pass
+        win.resizable(False, False)
+        win.geometry("520x286+%d+%d" % (
+            win.winfo_screenwidth() // 2 - 260,
+            win.winfo_screenheight() // 2 - 143))
+        big = tkfont.Font(family="Microsoft YaHei", size=21, weight="bold")
+        mid = tkfont.Font(family="Microsoft YaHei", size=11)
+
+        tk.Label(win, text="该回到学习了", font=big, bg=t["popup_bg"],
+                 fg=t["popup_fg"], anchor="w").pack(
+                     fill="x", padx=28, pady=(26, 2))
+        dur_label = tk.Label(
+            win, text="已分心 %s" % fmt_dur(dur),
+            font=("Microsoft YaHei", 14, "bold"),
+            bg=t["popup_bg"], fg=t["popup_sub"], anchor="w")
+        dur_label.pack(fill="x", padx=28)
+        tk.Label(win, text="当前在用：%s" % self.safe(self.distract_app)[:40],
+                 font=("Microsoft YaHei", 10), bg=t["popup_bg"],
+                 fg=t["popup_fg"], anchor="w").pack(
+                     fill="x", padx=28, pady=(12, 14))
+        tk.Frame(win, bg=t["popup_sub"], height=1).pack(fill="x", padx=28)
+
+        closed = [False]
+
+        def back(corrected=False):
+            if closed[0]:
+                return
+            closed[0] = True
+            total = self._distract_elapsed()
+            if total > 0:
+                log_event("corrected" if corrected else "return",
+                          self.distract_app, total)
+                self.trace("回到学习（本轮分心共 %s）" % fmt_dur(total))
+            self._end_distract(as_study=False, corrected=corrected)
+            self.popup = None
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        def remember():
+            info = self.distract_info or self.last_external or {}
+            val = info.get("exe") or info.get("proc") or ""
+            if val:
+                self._add_rule("path" if info.get("exe") else "process",
+                               val, self.safe(
+                                   (info.get("title") or self.distract_app)[:40]))
+                self.trace("已记住学习规则：%s" % self.safe(val[-50:]))
+            back(corrected=True)
+
+        brow = tk.Frame(win, bg=t["popup_bg"])
+        brow.pack(fill="x", padx=28, pady=(16, 22))
+        tk.Button(brow, text="继续学习", font=mid, bg=t["popup_btn_bg"],
+                  fg=t["popup_btn_fg"], activebackground=t["popup_sub"],
+                  relief="flat", padx=22, pady=8, cursor="hand2",
+                  command=back).pack(side="left")
+        tk.Button(brow, text="这是在学，记住它", font=mid,
+                  bg=t["popup_alt_bg"], fg=t["popup_alt_fg"],
+                  activebackground=t["popup_sub"], relief="flat",
+                  padx=16, pady=8, cursor="hand2",
+                  command=remember).pack(side="left", padx=8)
+
+        win.bind("<Return>", lambda e: back())
+        win.bind("<Escape>", lambda e: back())
+        win.protocol("WM_DELETE_WINDOW", back)
+
+        def tick():
+            try:
+                if win.winfo_exists() and closed[0] is False:
+                    dur_label.configure(text="已分心 %s" % fmt_dur(self._distract_elapsed()))
+                    win.after(1000, tick)
+            except Exception:
+                pass
+        win.after(1000, tick)
+        try:
+            user32.SetForegroundWindow(int(win.winfo_id()))
+        except Exception:
+            pass
+        self.popup = win
+
+    def _close_popup(self):
+        win = self.popup
+        self.popup = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    # ---------------- 模式 / 聚焦 ----------------
+    def on_mode_change(self):
+        if self.mode_var.get() == 1:
+            if not self.focus["hwnd"]:
+                self.mode_var.set(0)
+                self.open_picker()
+            else:
+                self.focus["enabled"] = True
+                self.trace("切换到聚焦模式")
+        else:
+            self.focus["enabled"] = False
+            self.trace("切换到智能判定模式")
+
+    def _set_focus(self, hwnd, title, proc):
+        self.focus = {"enabled": True, "hwnd": hwnd, "title": title, "proc": proc}
+        self.mode_var.set(1)
+        self.lbl_target.configure(text="聚焦目标：%s  [%s]" % (title[:52], proc or "?"),
+                                  fg=self.INK)
+        self.trace("已锁定聚焦目标：%s" % self.safe(title[:50]))
+
+    def lock_last(self):
+        info = self.last_external
+        if not info or not info.get("hwnd"):
+            messagebox.showinfo("锁定目标", "还没有检测到外部窗口。\n请先在要锁定的窗口停留几秒，再点这个按钮。")
+            return
+        self._set_focus(info["hwnd"], info["title"], info["proc"])
+
+    def clear_focus(self):
+        self.focus = {"enabled": False, "hwnd": None, "title": "", "proc": ""}
+        self.mode_var.set(0)
+        self.lbl_target.configure(text="聚焦目标：未锁定", fg=self.GRAY)
+        self.trace("已清除聚焦")
+
+    def open_picker(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("选择要聚焦的窗口")
+        dlg.configure(bg=self.BG)
+        dlg.geometry("620x380+%d+%d" % (
+            self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 40))
+        dlg.transient(self.root)
+        dlg.grab_set()
+        tk.Label(dlg, text="双击某一行，或选中后点「锁定选中」：",
+                 font=("Microsoft YaHei", 10), bg=self.BG, fg=self.INK,
+                 anchor="w").pack(fill="x", padx=14, pady=(12, 6))
+        frame = tk.Frame(dlg, bg=self.BG)
+        frame.pack(fill="both", expand=True, padx=14)
+        sb = tk.Scrollbar(frame)
+        sb.pack(side="right", fill="y")
+        lb = tk.Listbox(frame, font=("Microsoft YaHei", 9), yscrollcommand=sb.set,
+                        bg=self.INPUT_BG, fg=self.INPUT_FG, selectbackground=self.LIST_SEL)
+        lb.pack(side="left", fill="both", expand=True)
+        sb.configure(command=lb.yview)
+
+        items = []
+
+        def refresh():
+            items.clear()
+            lb.delete(0, "end")
+            wins = list_visible_windows()
+            for hwnd, title, proc in wins:
+                show = title if len(title) <= 62 else title[:62] + "…"
+                lb.insert("end", "%s   |   %s" % (show, proc or "?"))
+                items.append((hwnd, title, proc))
+            if not items:
+                lb.insert("end", "（没有找到可见窗口）")
+
+        def do_lock():
+            sel = lb.curselection()
+            if not sel or sel[0] >= len(items):
+                messagebox.showinfo("选择窗口", "请先选中一行。", parent=dlg)
+                return
+            hwnd, title, proc = items[sel[0]]
+            self._set_focus(hwnd, title, proc)
+            dlg.destroy()
+
+        lb.bind("<Double-Button-1>", lambda e: do_lock())
+        brow = tk.Frame(dlg, bg=self.BG)
+        brow.pack(fill="x", padx=14, pady=10)
+        tk.Button(brow, text="刷新列表", font=("Microsoft YaHei", 9), width=10,
+                  command=refresh).pack(side="left")
+        tk.Button(brow, text="锁定选中", font=("Microsoft YaHei", 9, "bold"), width=12,
+                  bg=self.BLUE, fg=self.ON_PRIMARY, relief="flat", command=do_lock).pack(side="right")
+        tk.Button(brow, text="取消", font=("Microsoft YaHei", 9), width=8,
+                  command=dlg.destroy).pack(side="right", padx=8)
+        refresh()
+
+    # ---------------- 「这一刻算学习」 / 规则管理 ----------------
+    def _add_rule(self, kind, value, label):
+        value = (value or "").strip()
+        if not value:
+            return False
+        learned = self.cfg.setdefault("learned", [])
+        if any(r["kind"] == kind and r["value"].lower() == value.lower() for r in learned):
+            self._refresh_rules()
+            return False
+        learned.append({
+            "kind": kind, "value": value, "label": label,
+            "added": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        })
+        save_config(self.cfg)
+        self._refresh_rules()
+        return True
+
+    def _refresh_rules(self):
+        n = len(self.cfg.get("learned", []))
+        self.lbl_rules.configure(text="已记住 %d 条规则" % n)
+
+    def open_learn_dialog(self, info=None):
+        target = info or self.last_external
+        if not target or not target.get("hwnd"):
+            messagebox.showinfo("这一刻算学习", "还没有检测到外部窗口。\n请先在要放行的窗口停留几秒，再点这个按钮。")
+            return
+        title = target.get("title") or ""
+        proc = target.get("proc") or ""
+        exe = target.get("exe") or ""
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("这一刻算学习")
+        dlg.configure(bg=self.BG)
+        dlg.geometry("520x340+%d+%d" % (
+            self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 60))
+        dlg.transient(self.root)
+        dlg.grab_set()
+        f_body = ("Microsoft YaHei", 10)
+        f_small = ("Microsoft YaHei", 9)
+
+        tk.Label(dlg, text="把刚才那个窗口记成「学习」，下次自动放行：",
+                 font=("Microsoft YaHei", 11, "bold"), bg=self.BG, fg=self.INK,
+                 anchor="w").pack(fill="x", padx=16, pady=(14, 8))
+        box = tk.Frame(dlg, bg=self.INPUT_BG, highlightbackground=self.BORDER, highlightthickness=1)
+        box.pack(fill="x", padx=16)
+        tk.Label(box, text="标题：" + (title[:64] or "—"), font=f_small, bg=self.INPUT_BG,
+                 fg=self.INK, anchor="w", wraplength=470, justify="left").pack(fill="x", padx=10, pady=(8, 2))
+        tk.Label(box, text="程序：" + (proc or "?") + ("   " + exe[-52:] if exe else ""),
+                 font=f_small, bg=self.INPUT_BG, fg=self.GRAY, anchor="w",
+                 wraplength=470, justify="left").pack(fill="x", padx=10, pady=(0, 8))
+
+        kind = tk.StringVar(value="path" if exe else "process")
+        tk.Radiobutton(dlg, text="按这个程序放行（推荐，最稳）", variable=kind,
+                       value="path" if exe else "process", font=f_body, bg=self.BG,
+                       fg=self.INK, activebackground=self.BG).pack(anchor="w", padx=18, pady=(10, 0))
+        tk.Radiobutton(dlg, text="按标题关键词放行（可改下面的词）", variable=kind,
+                       value="title", font=f_body, bg=self.BG, fg=self.INK,
+                       activebackground=self.BG).pack(anchor="w", padx=18)
+        ent = tk.Entry(dlg, font=f_body, width=40)
+        ent.insert(0, guess_keyword(title))
+        ent.pack(anchor="w", padx=38, pady=(2, 4))
+        tk.Radiobutton(dlg, text="只放行这一次，不记规则", variable=kind,
+                       value="once", font=f_body, bg=self.BG, fg=self.INK,
+                       activebackground=self.BG).pack(anchor="w", padx=18)
+
+        def confirm():
+            k = kind.get()
+            if k == "title":
+                v = ent.get().strip() or guess_keyword(title)
+                self._add_rule("title", v, self.safe(title[:40]))
+            elif k in ("path", "process"):
+                v = exe if k == "path" and exe else proc
+                if not v:
+                    v = proc
+                self._add_rule("path" if (k == "path" and exe) else "process",
+                               v, self.safe(title[:40]))
+            # once：不写规则
+            self._correct_once()
+            dlg.destroy()
+
+        brow = tk.Frame(dlg, bg=self.BG)
+        brow.pack(fill="x", padx=16, pady=(10, 12))
+        tk.Button(brow, text="确定", font=("Microsoft YaHei", 10, "bold"), width=12,
+                  bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat", command=confirm).pack(side="right")
+        tk.Button(brow, text="取消", font=f_body, width=8,
+                  command=dlg.destroy).pack(side="right", padx=8)
+
+    def _correct_once(self):
+        """把当前这一轮分心改判为学习，并关掉可能开着的弹窗。"""
+        self._end_distract(corrected=True)
+        self._close_popup()
+        self.streak_frozen = None
+        self.study_since = time.monotonic()
+        self.trace("误判已纠正，本轮按学习处理（不计入分心）")
+
+    def open_rules(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("管理已记住的规则")
+        dlg.configure(bg=self.BG)
+        dlg.geometry("560x330+%d+%d" % (
+            self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 60))
+        dlg.transient(self.root)
+        dlg.grab_set()
+        frame = tk.Frame(dlg, bg=self.BG)
+        frame.pack(fill="both", expand=True, padx=14, pady=12)
+        sb = tk.Scrollbar(frame)
+        sb.pack(side="right", fill="y")
+        lb = tk.Listbox(frame, font=("Microsoft YaHei", 9), yscrollcommand=sb.set,
+                        bg=self.INPUT_BG, fg=self.INPUT_FG, selectbackground=self.LIST_SEL)
+        lb.pack(side="left", fill="both", expand=True)
+        sb.configure(command=lb.yview)
+
+        def refresh():
+            lb.delete(0, "end")
+            kinds = {"path": "程序路径", "process": "程序名", "title": "标题关键词"}
+            for r in self.cfg.get("learned", []):
+                lb.insert("end", "[%s] %s    (%s)" % (
+                    kinds.get(r.get("kind"), "?"), r.get("value", "")[:60],
+                    r.get("label", "")[:22]))
+            if not self.cfg.get("learned"):
+                lb.insert("end", "（暂无规则，点主界面的「这一刻算学习」添加）")
+
+        def delete_sel():
+            sel = lb.curselection()
+            if not sel:
+                return
+            learned = self.cfg.get("learned", [])
+            if sel[0] < len(learned):
+                learned.pop(sel[0])
+                save_config(self.cfg)
+                self._refresh_rules()
+                refresh()
+
+        brow = tk.Frame(dlg, bg=self.BG)
+        brow.pack(fill="x", padx=14, pady=(0, 12))
+        tk.Button(brow, text="删除选中", font=("Microsoft YaHei", 9), width=11,
+                  command=delete_sel).pack(side="left")
+        tk.Button(brow, text="关闭", font=("Microsoft YaHei", 9), width=8,
+                  command=dlg.destroy).pack(side="right")
+        refresh()
+
+    # ---------------- 我的数据 ----------------
+    def _save_session(self, total):
+        """退出时把本次会话写入 sessions.json；极短的自检会话不入库。"""
+        if total < 15:
+            return
+        try:
+            end = datetime.datetime.now()
+            start = getattr(self, "session_start_wall", None) or end
+            rec = {
+                "id": new_session_id(),
+                "date": start.strftime("%Y-%m-%d"),
+                "start": start.strftime("%H:%M"),
+                "end": end.strftime("%H:%M"),
+                "study_sec": round(self.study_total, 1),
+                "watch_sec": round(total, 1),
+                "distract_sec": round(self.stat_distracted_sec, 1),
+                "popups": self.stat_popups,
+                "silent": self.stat_silent,
+                "tomatoes": self.stat_tomatoes,
+                "note": "",
+                "source": "auto",
+                "tag": self.current_tag,
+            }
+            rows = load_sessions()
+            rows.append(rec)
+            save_sessions(rows)
+        except Exception:
+            append_file(ERROR_LOG, "\n[%s] save session error\n%s" % (
+                datetime.datetime.now(), traceback.format_exc()))
+
+    # ---------------- 内置使用说明窗口 ----------------
+    def _manual_tags(self, txt):
+        """说明正文的 Text 样式，颜色全部取当前主题。"""
+        try:
+            txt.tag_configure("h2", font=("Microsoft YaHei", 13, "bold"),
+                              foreground=self.INK, spacing1=18, spacing3=8)
+            txt.tag_configure("h3", font=("Microsoft YaHei", 11, "bold"),
+                              foreground=self.INK, spacing1=12, spacing3=4)
+            txt.tag_configure("h4", font=("Microsoft YaHei", 10, "bold"),
+                              foreground=self.INK, spacing1=10, spacing3=2)
+            txt.tag_configure("body", font=("Microsoft YaHei", 10),
+                              foreground=self.INK, spacing3=6,
+                              lmargin1=4, lmargin2=4)
+            txt.tag_configure("li", font=("Microsoft YaHei", 10),
+                              foreground=self.INK, spacing3=3,
+                              lmargin1=22, lmargin2=38)
+            txt.tag_configure("row", font=("Microsoft YaHei", 9),
+                              foreground=self.GRAY, spacing3=3,
+                              lmargin1=26, lmargin2=42)
+            txt.tag_configure("bold", font=("Microsoft YaHei", 10, "bold"),
+                              foreground=self.INK)
+            txt.tag_raise("bold")      # 行内加粗要压过正文的字体设置
+        except Exception:
+            pass
+
+    def _manual_retag(self):
+        """切主题后重配说明窗口的配色与标签。"""
+        txt = getattr(self, "_manual_txt", None)
+        if txt is None:
+            return
+        try:
+            if not txt.winfo_exists():
+                return
+            txt.configure(bg=self.CARD, fg=self.INK,
+                          selectbackground=self.LIST_SEL)
+            self._manual_tags(txt)
+        except Exception:
+            pass
+
+    def _open_manual_browser(self, parent=None):
+        """浏览器完整版：带图示、表格排版与打印样式。"""
+        p = ensure_manual_file()
+        if not p:
+            messagebox.showinfo("使用说明", "内置说明书不可用。",
+                                parent=parent or self.root)
+            return
+        try:
+            from pathlib import Path
+            uri = Path(p).as_uri()
+        except Exception:
+            uri = "file:///" + p.replace("\\", "/")
+        try:
+            webbrowser.open(uri)
+            self.trace("已用浏览器打开完整版说明书")
+        except Exception as e:
+            messagebox.showinfo("使用说明", "打开浏览器失败：%s" % e,
+                                parent=parent or self.root)
+
+    def open_manual(self):
+        """软件内使用说明：左目录 + 右正文，跟随主题。"""
+        win = getattr(self, "_manual_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.deiconify()
+                    win.lift()
+                    win.focus_set()
+                    return
+            except Exception:
+                pass
+        blocks = parse_manual()
+        win = tk.Toplevel(self.root)
+        self._manual_win = win
+        win.title(MANUAL_TITLE)
+        win.configure(bg=self.BG)
+        win.geometry("1020x720")
+        win.minsize(720, 440)
+        try:
+            if self.badge_img:
+                win.iconphoto(True, self.badge_img)
+        except Exception:
+            pass
+        f_small = ("Microsoft YaHei", 9)
+        chapters = [b for b in blocks if b["kind"] == "h2"]
+
+        top = tk.Frame(win, bg=self.BG)
+        top.pack(fill="x", padx=16, pady=(12, 8))
+        tk.Label(top, text="使用说明", font=("Microsoft YaHei", 15, "bold"),
+                 bg=self.BG, fg=self.INK).pack(side="left")
+        tk.Label(top, text="%d 章 · 点左侧章节跳转" % len(chapters),
+                 font=f_small, bg=self.BG, fg=self.GRAY).pack(side="left", padx=(10, 0))
+        _b = tk.Button(top, text="浏览器完整版", font=f_small, width=13,
+                       bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+                       activebackground=self.NEUTRAL_HOVER, cursor="hand2",
+                       command=lambda: self._open_manual_browser(win))
+        _b.pack(side="right")
+        self._hover(_b, "neutral")
+        _c = tk.Button(top, text="关闭", font=f_small, width=6, bg=self.NEUTRAL,
+                       fg=self.NEUTRAL_FG, relief="flat",
+                       activebackground=self.NEUTRAL_HOVER, cursor="hand2",
+                       command=win.destroy)
+        _c.pack(side="right", padx=(0, 8))
+        self._hover(_c, "neutral")
+
+        body = tk.Frame(win, bg=self.BG)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+
+        side = tk.Frame(body, bg=self.CARD, highlightbackground=self.BORDER,
+                        highlightthickness=1)
+        side.pack(side="left", fill="y")
+        lb = tk.Listbox(side, width=20, font=("Microsoft YaHei", 10),
+                        bg=self.CARD, fg=self.INK, relief="flat", bd=0,
+                        highlightthickness=0, activestyle="none",
+                        selectbackground=self.LIST_SEL, selectforeground="#ffffff",
+                        exportselection=False)
+        lsb = ttk.Scrollbar(side, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=lsb.set)
+        lsb.pack(side="right", fill="y")
+        lb.pack(side="left", fill="both", expand=True, pady=6)
+
+        wrap = tk.Frame(body, bg=self.CARD, highlightbackground=self.BORDER,
+                        highlightthickness=1)
+        wrap.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        txt = tk.Text(wrap, wrap="word", bg=self.CARD, fg=self.INK,
+                      relief="flat", bd=0, highlightthickness=0,
+                      font=("Microsoft YaHei", 10), padx=16, pady=12,
+                      cursor="arrow", spacing1=1, spacing3=1)
+        tsb = ttk.Scrollbar(wrap, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=tsb.set)
+        tsb.pack(side="right", fill="y")
+        txt.pack(side="left", fill="both", expand=True)
+        self._manual_txt = txt
+        self._manual_tags(txt)
+
+        marks = []
+        for b in blocks:
+            kind = b["kind"]
+            if kind == "h2":
+                mk = "msec%d" % len(marks)
+                txt.mark_set(mk, "end-1c")
+                txt.mark_gravity(mk, "left")
+                marks.append(mk)
+                num = b.get("num") or ""
+                head = ("%s  %s" % (num, b["title"])) if num else b["title"]
+                txt.insert("end", head + "\n", ("h2",))
+            elif kind == "h3":
+                for t, _ in b["runs"]:
+                    txt.insert("end", t, ("h3",))
+                txt.insert("end", "\n", ("h3",))
+            elif kind == "h4":
+                for t, _ in b["runs"]:
+                    txt.insert("end", t, ("h4",))
+                txt.insert("end", "\n", ("h4",))
+            elif kind == "li":
+                txt.insert("end", "· ", ("li",))
+                for t, bold in b["runs"]:
+                    txt.insert("end", t, ("li", "bold") if bold else ("li",))
+                txt.insert("end", "\n", ("li",))
+            else:
+                tag = "row" if kind == "row" else "body"
+                for t, bold in b["runs"]:
+                    txt.insert("end", t, (tag, "bold") if bold else (tag,))
+                txt.insert("end", "\n", (tag,))
+        txt.configure(state="disabled")
+
+        for b in chapters:
+            num = b.get("num") or ""
+            lb.insert("end", ("%s  %s" % (num, b["title"])) if num else b["title"])
+
+        def goto(i):
+            if not marks:
+                return
+            i = max(0, min(i, len(marks) - 1))
+            try:
+                txt.yview(marks[i])
+                txt.see(marks[i])
+            except Exception:
+                pass
+
+        def on_pick(_e=None):
+            sel = lb.curselection()
+            if sel:
+                goto(sel[0])
+
+        lb.bind("<<ListboxSelect>>", on_pick)
+        if chapters:
+            lb.selection_set(0)
+            goto(0)
+
+    def open_stats(self):
+        """打开「我的数据」窗口（单实例，重复点击只置顶）。"""
+        win = getattr(self, "_stats_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.lift()
+                    win.focus_set()
+                    return
+            except Exception:
+                pass
+        win = tk.Toplevel(self.root)
+        self._stats_win = win
+        self._dlg_open = False      # 旧窗口的编辑框可能已随窗口销毁，锁必须复位
+        self._dlg = None
+        win.title("我的数据 · 专注记录")
+        win.configure(bg=self.BG)
+        win.geometry("980x680")
+        win.minsize(780, 500)
+        try:
+            if self.badge_img:
+                win.iconphoto(True, self.badge_img)
+        except Exception:
+            pass
+        f_body = ("Microsoft YaHei", 10)
+        f_small = ("Microsoft YaHei", 9)
+        f_big = ("Microsoft YaHei", 15, "bold")
+
+        toolbar = tk.Frame(win, bg=self.BG)
+        toolbar.pack(fill="x", padx=16, pady=(12, 0))
+        tk.Label(toolbar, text="统计范围", font=("Microsoft YaHei", 9, "bold"),
+                 bg=self.BG, fg=self.INK).pack(side="left", padx=(0, 8))
+        saved = self.cfg.get("stats_period", "week")
+        if saved not in ("week", "month", "all"):
+            saved = "week"
+        self._stats_period_var = tk.StringVar(value=saved)
+        for txt, val in (("本周", "week"), ("本月", "month"), ("全部", "all")):
+            tk.Radiobutton(toolbar, text=txt, variable=self._stats_period_var,
+                           value=val, indicatoron=0, width=6,
+                           font=("Microsoft YaHei", 9), bg=self.NEUTRAL,
+                           fg=self.NEUTRAL_FG,
+                           activebackground=self.NEUTRAL_HOVER,
+                           selectcolor=self.CORAL, relief="flat", bd=0,
+                           cursor="hand2",
+                           command=self._stats_on_period_change
+                           ).pack(side="left", padx=(0, 6))
+        tk.Label(toolbar, text="标签", font=("Microsoft YaHei", 9, "bold"),
+                 bg=self.BG, fg=self.INK).pack(side="left", padx=(14, 6))
+        self._stats_tag_var = tk.StringVar(value="全部")
+        self._stats_tag_cb = ttk.Combobox(
+            toolbar, textvariable=self._stats_tag_var,
+            values=["全部"] + list(self.cfg["tags"]), width=10,
+            state="readonly", font=("Microsoft YaHei", 9))
+        self._stats_tag_cb.pack(side="left")
+        self._stats_tag_cb.bind("<<ComboboxSelected>>",
+                                lambda e: self._stats_refresh())
+        self._stats_range_lbl = tk.Label(toolbar, text="", font=f_small,
+                                         bg=self.BG, fg=self.GRAY)
+        self._stats_range_lbl.pack(side="right")
+
+        sumf = tk.Frame(win, bg=self.BG)
+        sumf.pack(fill="x", padx=16, pady=(14, 8))
+        self._stat_cards = {}
+        self._stat_card_labels = {}
+        for key, label in (("today", "今日专注"), ("total", "累计专注"),
+                           ("days", "专注天数"), ("tomato", "完成番茄"),
+                           ("distract", "累计分心")):
+            card = tk.Frame(sumf, bg=self.CARD,
+                            highlightbackground=self.BORDER, highlightthickness=1)
+            card.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            cap = tk.Label(card, text=label, font=f_small, bg=self.CARD,
+                           fg=self.GRAY)
+            cap.pack(anchor="w", padx=12, pady=(9, 0))
+            v = tk.Label(card, text="—", font=f_big, bg=self.CARD,
+                         fg=self.CORAL)
+            v.pack(anchor="w", padx=12, pady=(0, 9))
+            self._stat_cards[key] = v
+            self._stat_card_labels[key] = cap
+
+        chartf = tk.LabelFrame(win, text=" 本周专注 ",
+                               font=("Microsoft YaHei", 10, "bold"),
+                               bg=self.BG, fg=self.INK, padx=8, pady=4)
+        self._chart_frame = chartf
+        chartf.pack(fill="x", padx=16, pady=(0, 8))
+        self.week_chart = tk.Canvas(chartf, height=132, bg=self.CARD,
+                                    highlightthickness=0, bd=0)
+        self.week_chart.pack(fill="x")
+        self.week_chart.bind("<Configure>", lambda e: self._draw_chart())
+
+        tablef = tk.Frame(win, bg=self.BG)
+        tablef.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+        cols = ("date", "span", "tag", "study", "watch", "distract",
+                "tomato", "note", "source")
+        heads = ("日期", "时段", "标签", "专注", "看门", "分心",
+                 "番茄", "备注", "来源")
+        widths = (100, 106, 82, 82, 82, 76, 54, 168, 60)
+        self.tree = ttk.Treeview(tablef, columns=cols, show="headings",
+                                 selectmode="browse", height=12)
+        for c, h, w in zip(cols, heads, widths):
+            self.tree.heading(c, text=h)
+            self.tree.column(c, width=w,
+                             anchor="w" if c in ("note", "tag") else "center")
+        sb = ttk.Scrollbar(tablef, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self._setup_styles()
+        self.tree.bind("<Double-1>", lambda e: self._stats_edit())
+
+        brow = tk.Frame(win, bg=self.BG)
+        brow.pack(fill="x", padx=16, pady=(2, 10))
+        b = tk.Button(brow, text="＋ 新增记录", font=f_body, bg=self.GREEN,
+                      fg=self.ON_PRIMARY, relief="flat", cursor="hand2",
+                      command=self._stats_add)
+        b.pack(side="left")
+        self._hover(b, "success")
+        for txt, cmd in (("编辑选中", self._stats_edit),
+                         ("删除选中", self._stats_delete),
+                         ("导出 CSV", self._stats_export),
+                         ("刷新", self._stats_refresh)):
+            b = tk.Button(brow, text=txt, font=f_small, bg=self.NEUTRAL,
+                          fg=self.NEUTRAL_FG, relief="flat", cursor="hand2",
+                          command=cmd)
+            b.pack(side="left", padx=6)
+            self._hover(b, "neutral")
+        b = tk.Button(brow, text="关闭", font=f_small, bg=self.NEUTRAL,
+                      fg=self.NEUTRAL_FG, relief="flat", cursor="hand2",
+                      command=win.destroy)
+        b.pack(side="right")
+        self._hover(b, "neutral")
+        self._stats_hint = tk.Label(
+            win, text="记录保存在 sessions.json", font=("Microsoft YaHei", 8),
+            bg=self.BG, fg=self.GRAY)
+        self._stats_hint.pack(fill="x", padx=18, pady=(0, 6))
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        self._stats_refresh()
+
+    def _stats_refresh(self):
+        rows = load_sessions()
+        rows.sort(key=lambda r: (r["date"], r["start"]), reverse=True)
+        self._stats_rows = rows
+        mode = self._stats_mode()
+        p0, p1, bins, range_text, chart_title = self._stats_bins(
+            mode, rows, datetime.date.today())
+        self._stats_bins_cache = bins
+        tag_filter = ""
+        var = getattr(self, "_stats_tag_var", None)
+        if var is not None:
+            try:
+                tag_filter = var.get()
+            except Exception:
+                pass
+        if tag_filter == "全部":
+            tag_filter = ""
+        self._stats_tag_filter = tag_filter
+
+        def tag_ok(r):
+            return (not tag_filter) or (r.get("tag", "") == tag_filter)
+
+        by_date_tag = {}
+        for r in rows:
+            if tag_ok(r) and valid_date(r["date"]):
+                d = r["date"]
+                by_date_tag.setdefault(d, {})
+                tg = r.get("tag", "") or ""
+                by_date_tag[d][tg] = by_date_tag[d].get(tg, 0.0) + r["study_sec"]
+        self._stats_by_date_tag = by_date_tag
+        self._stats_by_date = {d: sum(vv.values())
+                               for d, vv in by_date_tag.items()}
+        try:
+            self._chart_frame.configure(text=chart_title)
+        except Exception:
+            pass
+        try:
+            self._stats_range_lbl.configure(text=range_text)
+        except Exception:
+            pass
+
+        def in_range(r):
+            if p0 is None:
+                return True
+            d = parse_iso_date(r["date"])
+            return d is not None and p0 <= d <= p1
+
+        t = self.tree
+        t.delete(*t.get_children())
+        last_date = None
+        for i, r in enumerate(rows):
+            if not in_range(r) or not tag_ok(r):
+                continue
+            shown_date = r["date"] if r["date"] != last_date else ""
+            last_date = r["date"]
+            span = span_text(r["start"], r["end"])
+            src = "手动" if r["source"] == "manual" else "自动"
+            tag = "manual" if r["source"] == "manual" else ("odd" if i % 2 else "")
+            t.insert("", "end", iid=str(i), values=(
+                shown_date, span, r.get("tag", ""), fmt_hm(r["study_sec"]),
+                fmt_hm(r["watch_sec"]), fmt_hm(r["distract_sec"]),
+                str(r["tomatoes"]), r["note"], src),
+                tags=(tag,) if tag else ())
+        self._stats_summary(rows, p0, p1, mode, tag_filter)
+        self._draw_chart()
+
+    _CARD_KEYS = ("today", "total", "days", "tomato", "distract")
+    _CARD_LABELS = {
+        "week":  ("今日专注", "本周专注", "本周天数", "本周番茄", "本周分心"),
+        "month": ("今日专注", "本月专注", "本月天数", "本月番茄", "本月分心"),
+        "all":   ("今日专注", "累计专注", "专注天数", "完成番茄", "累计分心"),
+    }
+
+    def _stats_mode(self):
+        """当前汇总范围；窗口未打开时回退到 config 里的持久化值。"""
+        var = getattr(self, "_stats_period_var", None)
+        mode = (var.get() if var is not None
+                else self.cfg.get("stats_period", "week"))
+        return mode if mode in ("week", "month", "all") else "week"
+
+    @staticmethod
+    def _month_end(y, m):
+        return (datetime.date(y, 12, 31) if m == 12
+                else datetime.date(y, m + 1, 1) - datetime.timedelta(days=1))
+
+    def _stats_bins(self, mode, rows, today):
+        """返回 (p0, p1, bins, range_text, chart_title)。
+
+        bins = [(label, d0, d1)]，d0/d1 是闭区间 datetime.date；
+        p0/p1 为表格筛选边界，None 表示不过滤（「全部」档）。
+        """
+        valid_dates = [d for d in (parse_iso_date(r["date"]) for r in rows) if d]
+        if mode == "week":
+            start = today - datetime.timedelta(days=today.weekday())  # 周一
+            bins = []
+            for i in range(7):
+                d = start + datetime.timedelta(days=i)
+                bins.append(("%s 周%s" % (d.strftime("%m/%d"), "一二三四五六日"[i]),
+                             d, d))
+            p0 = start
+            p1 = start + datetime.timedelta(days=6)
+            range_text = "本周 %s - %s" % (p0.strftime("%m/%d"),
+                                          p1.strftime("%m/%d"))
+            chart_title = " 本周专注（周一 - 周日） "
+        elif mode == "month":
+            start = today.replace(day=1)
+            end = self._month_end(today.year, today.month)
+            bins = []
+            for i in range((end - start).days + 1):
+                d = start + datetime.timedelta(days=i)
+                bins.append((d.strftime("%m/%d"), d, d))
+            p0, p1 = start, end
+            range_text = "%d 年 %d 月" % (today.year, today.month)
+            chart_title = " 本月每日专注 "
+        else:
+            # 全部：按月聚合，最多展示最近 12 个月；表格仍显示全部记录
+            anchor = min(valid_dates) if valid_dates else today
+            months = []
+            y, m = anchor.year, anchor.month
+            for _ in range(240):          # 上限保护，脏数据不会造成死循环
+                months.append((y, m))
+                if (y, m) >= (today.year, today.month):
+                    break
+                m += 1
+                if m > 12:
+                    m, y = 1, y + 1
+            months = months[-12:]
+            bins = []
+            for (y, m) in months:
+                d0 = datetime.date(y, m, 1)
+                bins.append(("%d/%02d" % (y, m), d0, self._month_end(y, m)))
+            p0, p1 = None, None
+            range_text = "全部记录"
+            chart_title = " 每月专注（近 12 个月） "
+        return p0, p1, bins, range_text, chart_title
+
+    def _stats_on_period_change(self):
+        """切换档位：持久化到 config.json，并刷新汇总 / 图表 / 表格。"""
+        mode = self._stats_mode()
+        self.cfg["stats_period"] = mode
+        try:
+            save_config(self.cfg)
+        except Exception:
+            pass
+        self._stats_refresh()
+
+    def _stats_summary(self, rows, p0, p1, mode, tag_filter=""):
+        today_str = datetime.date.today().strftime("%Y-%m-%d")
+
+        def in_range(r):
+            if p0 is None:
+                return True
+            d = parse_iso_date(r["date"])
+            return d is not None and p0 <= d <= p1
+
+        def tag_ok(r):
+            return (not tag_filter) or (r.get("tag", "") == tag_filter)
+
+        sub = [r for r in rows if in_range(r) and tag_ok(r)]
+        today_sec = sum(r["study_sec"] for r in rows
+                        if r["date"] == today_str and tag_ok(r))
+        total_sec = sum(r["study_sec"] for r in sub)
+        days = len({r["date"] for r in sub if valid_date(r["date"])})
+        tomatoes = sum(r["tomatoes"] for r in sub)
+        distract = sum(r["distract_sec"] for r in sub)
+        vals = {
+            "today": fmt_hm(today_sec), "total": fmt_hm(total_sec),
+            "days": "%d 天" % days, "tomato": "%d 个" % tomatoes,
+            "distract": fmt_hm(distract),
+        }
+        labels = self._CARD_LABELS.get(mode, self._CARD_LABELS["all"])
+        for key, lab in zip(self._CARD_KEYS, labels):
+            self._stat_cards[key].configure(text=vals[key])
+            cap = getattr(self, "_stat_card_labels", {}).get(key)
+            if cap is not None:
+                cap.configure(text=lab)
+        cnt = len(sub)
+        tail = "" if cnt else "（完成一次专注后自动生成，或点「＋ 新增记录」手动补录）"
+        extra = "" if p0 is None else " · 当前范围 %d 条" % cnt
+        tagtxt = (" · 标签「%s」" % tag_filter) if tag_filter else ""
+        self._stats_hint.configure(
+            text="共 %d 条记录%s%s · 双击一行可编辑 · sessions.json%s"
+                 % (len(rows), extra, tagtxt, tail))
+
+    def _draw_chart(self):
+        """按当前分箱画「按标签堆叠」柱状图，顶部带图例。"""
+        c = getattr(self, "week_chart", None)
+        if c is None:
+            return
+        try:
+            if not c.winfo_exists():
+                return
+        except Exception:
+            return
+        c.delete("all")
+        w = c.winfo_width()
+        h = c.winfo_height() or 132
+        bins = getattr(self, "_stats_bins_cache", [])
+        if not bins:
+            bins = self._stats_bins("week", [], datetime.date.today())[2]
+        if w < 60:
+            return
+        by_tag = getattr(self, "_stats_by_date_tag", None)
+        if by_tag is None:
+            by_tag = {d: {"": v} for d, v in
+                      getattr(self, "_stats_by_date", {}).items()}
+        palette = self.theme["tag_palette"]
+        freq = {}
+        for dd in by_tag.values():
+            for tg, v in dd.items():
+                freq[tg] = freq.get(tg, 0.0) + v
+        tags = sorted(freq, key=lambda x: -freq[x])
+        color = {tg: palette[i % len(palette)] for i, tg in enumerate(tags)}
+        pad_l, pad_r, pad_t, pad_b = 16, 16, 30, 22
+        base = h - pad_b
+        lx = pad_l
+        for tg in tags[:6]:
+            label = tg or "未分类"
+            c.create_rectangle(lx, 6, lx + 10, 15, fill=color[tg], outline="")
+            c.create_text(lx + 14, 10, text=label, anchor="w",
+                          font=("Microsoft YaHei", 8), fill=self.GRAY)
+            lx += 16 + len(label) * 9 + 12
+        vals, stacks = [], []
+        for _lab, d0, d1 in bins:
+            acc = {}
+            cur = d0
+            while cur <= d1:
+                for tg, v in by_tag.get(cur.strftime("%Y-%m-%d"), {}).items():
+                    acc[tg] = acc.get(tg, 0.0) + v
+                cur += datetime.timedelta(days=1)
+            stacks.append([(tg, v / 60.0) for tg, v in acc.items() if v > 0])
+            vals.append(sum(acc.values()) / 60.0)
+        mx = max(vals) or 1.0
+        n = len(bins)
+        bw = (w - pad_l - pad_r) / float(n)
+        step = 1
+        while bw * step < 34 and step < n:
+            step += 1
+        today = datetime.date.today()
+        for i, ((lab, d0, d1), v, stk) in enumerate(zip(bins, vals, stacks)):
+            x0 = pad_l + i * bw + bw * 0.18
+            x1 = pad_l + (i + 1) * bw - bw * 0.18
+            y = base
+            for tg, mv in sorted(stk, key=lambda x: x[0]):
+                hh = (mv / mx) * (base - pad_t)
+                c.create_rectangle(x0, y - hh, x1, y, fill=color[tg], outline="")
+                y -= hh
+            if d0 <= today <= d1:
+                c.create_rectangle(x0, y, x1, base, outline=self.CORAL, width=1)
+            if v > 0 and bw >= 26:
+                c.create_text((x0 + x1) / 2, y - 9, text="%dm" % int(v),
+                              font=("Microsoft YaHei", 8), fill=self.GRAY)
+            if i % step == 0 or i == n - 1:
+                c.create_text((x0 + x1) / 2, base + 10, text=lab,
+                              font=("Microsoft YaHei", 8), fill=self.GRAY)
+        c.create_line(pad_l, base, w - pad_r, base, fill=self.BORDER)
+
+    def _stats_selected(self):
+        sel = self.tree.selection()
+        if not sel:
+            return None
+        try:
+            return int(sel[0])
+        except (ValueError, TypeError):
+            return None
+
+    def _stats_apply(self, edit_id, new_rec):
+        """新增 / 编辑落盘并刷新；edit_id 为 None 表示新增。"""
+        rows = load_sessions()
+        if edit_id and any(r.get("id") == edit_id for r in rows):
+            rows = [new_rec if r.get("id") == edit_id else r for r in rows]
+        else:
+            rows.append(new_rec)
+        save_sessions(rows)
+        self._stats_refresh()
+
+    def _stats_add(self):
+        self._session_dialog(None, "新增记录")
+
+    def _stats_edit(self):
+        i = self._stats_selected()
+        if i is None or not (0 <= i < len(self._stats_rows)):
+            messagebox.showinfo("我的数据", "请先选中一条记录", parent=self._stats_win)
+            return
+        self._session_dialog(self._stats_rows[i], "编辑记录")
+
+    def _stats_delete(self):
+        i = self._stats_selected()
+        if i is None or not (0 <= i < len(self._stats_rows)):
+            messagebox.showinfo("我的数据", "请先选中一条记录", parent=self._stats_win)
+            return
+        r = self._stats_rows[i]
+        if not messagebox.askyesno(
+                "删除记录", "确定删除 %s %s 这条记录吗？\n删除后无法恢复。"
+                % (r["date"], r["start"]), parent=self._stats_win):
+            return
+        rows = load_sessions()
+        rows = [x for x in rows if x.get("id") != r["id"]]
+        save_sessions(rows)
+        self._stats_refresh()
+
+    def _stats_export(self):
+        rows = load_sessions()
+        name = "我的数据_%s.csv" % datetime.datetime.now().strftime("%Y%m%d")
+        path = os.path.join(APP_DIR, name)
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                w.writerow(["日期", "开始", "结束", "专注(秒)", "看门(秒)",
+                            "分心(秒)", "弹窗", "及时回归", "番茄", "标签",
+                            "备注", "来源"])
+                for r in rows:
+                    w.writerow([csv_safe(x) for x in (
+                        r["date"], r["start"], span_text(r["start"], r["end"]),
+                        r["study_sec"],
+                        r["watch_sec"], r["distract_sec"], r["popups"],
+                        r["silent"], r["tomatoes"], r.get("tag", ""), r["note"],
+                        "手动" if r["source"] == "manual" else "自动")])
+            self.trace("导出记录 -> %s" % name)
+            messagebox.showinfo("导出完成",
+                                "已导出 %d 条记录到：\n%s" % (len(rows), path),
+                                parent=self._stats_win)
+        except OSError:
+            messagebox.showerror("导出失败", "无法写入 CSV", parent=self._stats_win)
+
+    def _session_dialog(self, rec, title):
+        """非阻塞编辑对话框：不 wait_window / 不 grab 主循环，看门与计时照常跑。"""
+        # 上一轮对话框可能随「我的数据」窗口一起被销毁，此时布尔锁不会自己复位，
+        # 继续用它挡新对话框就会表现为「点了没反应」。以窗口是否真实存在为准。
+        old = getattr(self, "_dlg", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    old.focus_set()
+                    return
+            except Exception:
+                pass
+        self._dlg_open = False
+        dlg = tk.Toplevel(self._stats_win)
+        self._dlg = dlg
+        dlg.title(title)
+        dlg.configure(bg=self.BG)
+        dlg.resizable(False, False)
+        try:
+            dlg.transient(self._stats_win)
+        except Exception:
+            pass
+        f = ("Microsoft YaHei", 10)
+        fs = ("Microsoft YaHei", 9)
+        now = datetime.datetime.now()
+        defaults = {
+            "date": now.strftime("%Y-%m-%d"),
+            "start": now.strftime("%H:%M"), "end": now.strftime("%H:%M"),
+            "study_min": "25", "watch_min": "25", "distract_min": "0",
+            "tomatoes": "0", "note": "",
+        }
+        if rec:
+            defaults.update({
+                "date": rec["date"], "start": rec["start"], "end": rec["end"],
+                "study_min": "%.1f" % (rec["study_sec"] / 60.0),
+                "watch_min": "%.1f" % (rec["watch_sec"] / 60.0),
+                "distract_min": "%.1f" % (rec["distract_sec"] / 60.0),
+                "tomatoes": str(rec["tomatoes"]), "note": rec["note"],
+            })
+        v = {k: tk.StringVar(value=x) for k, x in defaults.items()}
+        fields = [
+            ("日期 (YYYY-MM-DD)", "date"), ("开始 (HH:MM)", "start"),
+            ("结束 (HH:MM)", "end"), ("专注时长（分钟）", "study_min"),
+            ("看门时长（分钟）", "watch_min"), ("分心时长（分钟）", "distract_min"),
+            ("完成番茄（个）", "tomatoes"), ("备注", "note"),
+        ]
+        for i, (label, key) in enumerate(fields):
+            line = tk.Frame(dlg, bg=self.BG)
+            line.pack(fill="x", padx=18, pady=(8 if i == 0 else 3))
+            tk.Label(line, text=label, font=fs, bg=self.BG, fg=self.INK,
+                     width=17, anchor="w").pack(side="left")
+            tk.Entry(line, textvariable=v[key], font=f, width=30,
+                     relief="solid", bd=1, bg=self.INPUT_BG,
+                     fg=self.INPUT_FG, insertbackground=self.INK
+                     ).pack(side="left", fill="x", expand=True)
+        tagline = tk.Frame(dlg, bg=self.BG)
+        tagline.pack(fill="x", padx=18, pady=3)
+        tk.Label(tagline, text="标签", font=fs, bg=self.BG, fg=self.INK,
+                 width=17, anchor="w").pack(side="left")
+        self._dlg_tag_var = tk.StringVar(
+            value=(rec.get("tag", "") if rec else self.current_tag))
+        cb = ttk.Combobox(tagline, textvariable=self._dlg_tag_var,
+                          values=list(self.cfg["tags"]), font=f, width=27)
+        cb.pack(side="left", fill="x", expand=True)
+
+        def finish():
+            self._dlg_open = False
+            if getattr(self, "_dlg", None) is dlg:
+                self._dlg = None
+            try:
+                dlg.destroy()
+            except Exception:
+                pass
+
+        def confirm():
+            vals = {k: var.get() for k, var in v.items()}
+            tag = self._dlg_tag_var.get().strip()[:16]
+            vals["tag"] = tag
+            if tag and tag not in self.cfg["tags"]:
+                self.cfg["tags"].append(tag)
+                save_config(self.cfg)
+                self._render_tag_chips()
+                self._sync_tag_combo()
+            new_rec, err = build_session_record(vals, rec)
+            if err:
+                messagebox.showerror("格式错误", err, parent=dlg)
+                return
+            self._stats_apply(rec["id"] if rec else None, new_rec)
+            finish()
+
+        brow = tk.Frame(dlg, bg=self.BG)
+        brow.pack(fill="x", padx=18, pady=(12, 16))
+        b = tk.Button(brow, text="取消", font=f, width=9, bg=self.NEUTRAL,
+                      fg=self.NEUTRAL_FG, relief="flat", command=finish)
+        b.pack(side="right", padx=6)
+        self._hover(b, "neutral")
+        b = tk.Button(brow, text="保存", font=("Microsoft YaHei", 10, "bold"),
+                      width=10, bg=self.GREEN, fg=self.ON_PRIMARY,
+                      relief="flat", command=confirm)
+        b.pack(side="right")
+        self._hover(b, "success")
+        dlg.protocol("WM_DELETE_WINDOW", finish)
+
+        def on_destroy(event):
+            # 父窗口被关掉时子对话框随之销毁，不会走 finish()，这里补上锁复位
+            if event.widget is dlg:
+                self._dlg_open = False
+                if getattr(self, "_dlg", None) is dlg:
+                    self._dlg = None
+
+        dlg.bind("<Destroy>", on_destroy)
+        try:
+            dlg.geometry("+%d+%d" % (self._stats_win.winfo_rootx() + 200,
+                                     self._stats_win.winfo_rooty() + 130))
+        except Exception:
+            pass
+
+    def toggle_pause(self):
+        """开始 / 暂停 / 继续：启动默认暂停，首次按下才真正开始计时与判定。"""
+        if self.quick_until is not None:
+            return
+        self.paused = not self.paused
+        now = time.monotonic()
+        if self.paused:
+            if self.streak_frozen is None:
+                self.streak_frozen = ((now - self.study_since)
+                                      if self.study_since is not None else 0.0)
+            self.trace("看门已暂停（计时冻结）")
+        else:
+            if not self._started:
+                self._started = True
+                self.session_start_wall = datetime.datetime.now()
+                self.trace("开始专注，看门已启动")
+            else:
+                self.trace("看门已继续")
+            if self.streak_frozen is not None:
+                self.study_since = ((now - self.streak_frozen)
+                                    if self.streak_frozen > 0 else None)
+                self.streak_frozen = None
+        try:
+            self.lbl_state.configure(
+                text=("已暂停" if self.paused else "看门中"),
+                fg=(self.GRAY if self.paused else self.GREEN))
+            self.lbl_reason.configure(
+                text=("点「继续专注」恢复" if self.paused else ""))
+        except Exception:
+            pass
+        self._sync_pause_button()
+        self._draw_timer()
+
+    def request_quit(self, silent=False):
+        self._stopped = True
+        # 关窗瞬间可能还有 70ms 防抖的横幅重绘在排队；先撤掉，避免销毁后回调报错
+        try:
+            if self._banner_job is not None:
+                self.banner.after_cancel(self._banner_job)
+                self._banner_job = None
+        except Exception:
+            pass
+        if getattr(self, "quick_until", None) is not None:
+            self.quick_until = None
+            log_event("quick_pause_end", "", 0)
+        if not silent:
+            try:
+                w, h = self.root.winfo_width(), self.root.winfo_height()
+                if 560 <= w <= 1600 and 420 <= h <= 1400:
+                    self.cfg["win_w"], self.cfg["win_h"] = w, h
+                    save_config(self.cfg)
+            except Exception:
+                pass
+        if self.popup is not None:
+            self._close_popup()
+        total = self.watch_elapsed       # 排除暂停时段，未开始过则为 0
+        # 静默退出：不弹「本次专注报告」，只把数据落盘（日志 + sessions.json）
+        log_event("session_end", "", total)
+        self._save_session(total)
+        self.trace("退出，看门时长 %s，累计专注 %s，番茄 %d 个，已静默入库" % (
+            fmt_dur(total), fmt_dur(self.study_total), self.stat_tomatoes))
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+
+
+def run_selftest():
+    """无界面自检：全部在临时目录里跑，绝不写用户数据。返回是否全部通过。"""
+    global CONFIG_FILE, SESSION_FILE, LOG_FILE, APP_LOG, ERROR_LOG
+    tmp = tempfile.mkdtemp(prefix="focusguard_selftest_")
+    CONFIG_FILE = os.path.join(tmp, "config.json")
+    SESSION_FILE = os.path.join(tmp, "sessions.json")
+    LOG_FILE = os.path.join(tmp, "focus_log.csv")
+    APP_LOG = os.path.join(tmp, "app.log")
+    ERROR_LOG = os.path.join(tmp, "error.log")
+    configure_logging(DEFAULT_CONFIG)
+
+    passed, failed = 0, []
+
+    def check(name, cond, extra=""):
+        nonlocal passed
+        if cond:
+            passed += 1
+            print("  ok   %s" % name)
+        else:
+            failed.append(name)
+            print("  FAIL %s %s" % (name, extra))
+
+    print("专注看门狗 %s 自检（临时目录：%s）" % (APP_VERSION, tmp))
+
+    # 主题：四套齐全、token 一致、同主题色值唯一
+    check("主题数量 >= 4", len(THEME_ORDER) >= 4, len(THEME_ORDER))
+    base_keys = set(THEMES["warm"])
+    for name in THEME_ORDER:
+        t = THEMES[name]
+        check("主题 %s token 完整" % name, set(t) == base_keys)
+        seen, dup = {}, []
+        for k, v in t.items():
+            if isinstance(v, str) and v.startswith("#"):
+                v = v.lower()
+                if v in seen:
+                    dup.append((v, seen[v], k))
+                seen[v] = k
+        check("主题 %s 色值唯一" % name, not dup, dup)
+
+    # 配置：脏值清洗
+    open(CONFIG_FILE, "w", encoding="utf-8").write(
+        '{"threshold": "abc", "theme": "nope", "tags": ["论文", 3, "", "论文"], "poll": -5}')
+    cfg = load_config()
+    check("阈值脏值回退", cfg["threshold"] == DISTRACT_THRESHOLD, cfg["threshold"])
+    check("主题脏值回退", cfg["theme"] == "warm", cfg["theme"])
+    check("标签清洗去重", cfg["tags"] == ["论文"], cfg["tags"])
+    check("轮询脏值回退", cfg["poll"] == POLL_INTERVAL, cfg["poll"])
+
+    # 会话读写往返
+    rec = {"id": "T1", "date": "2026-01-01", "start": "09:00", "end": "10:00",
+           "study_sec": 3000.0, "watch_sec": 3600.0, "distract_sec": 60.0,
+           "popups": 2, "silent": 1, "tomatoes": 1, "note": "", "source": "manual",
+           "tag": "论文"}
+    save_sessions([rec])
+    rows = load_sessions()
+    check("会话写入/读回", len(rows) == 1 and rows[0]["tag"] == "论文", len(rows))
+
+    # 跨午夜显示
+    check("跨午夜时段", span_text("23:50", "00:10") == "23:50-次日00:10",
+          span_text("23:50", "00:10"))
+    check("常规时段", span_text("09:00", "10:30") == "09:00-10:30")
+
+    # CSV 公式注入
+    check("CSV 注入转义", csv_safe("=cmd|calc").startswith("'"), csv_safe("=cmd|calc"))
+
+    # 日志脱敏
+    LOG_SETTINGS["process_only"] = True
+    sample = "某份合同草稿.docx - WPS Office"
+    check("标题脱敏", "标题已隐藏" in sanitize_detail(sample), sanitize_detail(sample))
+    check("进程名保留", sanitize_detail("WINWORD.EXE") == "WINWORD.EXE")
+
+    # 判定：假窗口信息
+    fake = {"pid": 999999, "proc": "notepad.exe", "title": "记事本", "hwnd": 4242, "exe": ""}
+    check("自身界面豁免", classify(dict(fake, pid=SELF_PID), cfg, {"enabled": False})[0] == "exempt")
+    check("未知进程判分心", classify(fake, cfg, {"enabled": False})[0] == "distract")
+
+    # 内置说明书
+    blocks = parse_manual()
+    check("说明书可解析", len(blocks) > 100, len(blocks))
+    check("说明书章节数", sum(1 for b in blocks if b["kind"] == "h2") >= 14)
+
+    # 路径可写
+    check("程序目录可写", _dir_writable(APP_DIR))
+
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("\n结果：%d 项通过，%d 项失败" % (passed, len(failed)))
+    for f in failed:
+        print("  失败：%s" % f)
+    return not failed
+
+
+def main():
+    # PyInstaller --windowed 下 sys.stdout/stderr 可能是 None，
+    # 任何库内部的 print() 都会抛 AttributeError；给一个落盘的安全出口。
+    if FROZEN:
+        class _SafeWriter:
+            def write(self, s):
+                try:
+                    append_file(ERROR_LOG, str(s))
+                except Exception:
+                    pass
+
+            def flush(self):
+                pass
+
+        for _stream in ("stdout", "stderr"):
+            if getattr(sys, _stream, None) is None:
+                setattr(sys, _stream, _SafeWriter())
+
+    if "--selftest" in sys.argv:
+        # 无控制台（EXE / pythonw）时把结果写成 selftest.txt，否则直接打印
+        import io as _io
+        buf = _io.StringIO()
+        old_out = sys.stdout
+        sys.stdout = buf
+        try:
+            ok = run_selftest()
+        finally:
+            sys.stdout = old_out
+        text = buf.getvalue()
+        if FROZEN:
+            try:
+                with open(os.path.join(APP_DIR, "selftest.txt"), "w",
+                          encoding="utf-8") as f:
+                    f.write(text)
+            except OSError:
+                pass
+        else:
+            sys.stdout.write(text)
+        sys.exit(0 if ok else 1)
+
+    # 日志轮转由 append_file / log_event 统一处理（超限归档，不再直接删除）
+    configure_logging(load_config())
+
+    def hook(exc_type, exc, tb):
+        append_file(ERROR_LOG, "\n[%s] uncaught\n%s" % (
+            datetime.datetime.now(), "".join(traceback.format_exception(exc_type, exc, tb))))
+    sys.excepthook = hook
+
+    if not acquire_single_instance():
+        try:
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showwarning("专注看门狗", "已经有一个专注看门狗在运行了。\n"
+                                                "请查看任务栏或已打开的窗口。")
+            r.destroy()
+        except Exception:
+            pass
+        return
+
+    auto_stop = 0
+    if "--seconds" in sys.argv:
+        try:
+            auto_stop = int(sys.argv[sys.argv.index("--seconds") + 1])
+        except (ValueError, IndexError):
+            pass
+
+    try:
+        FocusGuard(auto_stop=auto_stop)
+    except Exception:
+        tb = traceback.format_exc()
+        append_file(ERROR_LOG, "\n[%s] startup failure\n%s" % (datetime.datetime.now(), tb))
+        try:
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showerror("专注看门狗启动失败", tb[-1200:])
+            r.destroy()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()

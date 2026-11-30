@@ -1,0 +1,37 @@
+# 用户数据（含窗口标题、学习记录、标签，绝不提交）
+config.json
+config_v2.json
+sessions.json
+focus_log.csv
+app.log
+error.log
+selftest.txt
+*.log
+
+# 构建产物
+build/
+dist/
+*.spec
+__pycache__/
+*.py[cod]
+.venv/
+.venv-build/
+venv/
+
+# 可执行文件走 Release，不进仓库
+FocusGuard.exe
+
+# 本地临时脚本与备份
+_bak_*.py
+_rename_*.py
+_*.bat
+*.bak
+
+# AI 原始素材（带生成水印，仓库只放裁剪后的成品）
+assets/Wide_horizontal_flat_vector_*.png
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

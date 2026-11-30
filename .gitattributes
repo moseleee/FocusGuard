@@ -1,0 +1,11 @@
+# 统一换行：脚本与文档 LF，批处理 CRLF，二进制原样
+* text=auto
+*.bat   text eol=crlf
+*.py    text eol=lf
+*.md    text eol=lf
+*.html  text eol=lf
+*.txt   text eol=lf
+*.json  text eol=lf
+*.png   binary
+*.ico   binary
+*.exe   binary
