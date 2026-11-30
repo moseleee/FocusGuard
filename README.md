@@ -1,5 +1,10 @@
 # 专注看门狗 · Focus Guard
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6.svg)](#)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](#)
+[![No Network](https://img.shields.io/badge/network-none-brightgreen.svg)](#)
+
 > 只看「窗口标题 / 进程名」的本地专注提醒工具。切到别的软件超过 5 秒，屏幕中央弹出置顶提醒，把你拉回学习窗口。
 
 **不截屏 · 不 OCR · 不联网 · 不上传 · 没有任何遥测**
@@ -62,7 +67,7 @@ Windows 10 / 11 · Python 3.10+（仅源码运行时需要）· MIT License
 
 ### 方式一：直接跑 EXE
 
-1. 从 Release 下载 `FocusGuard.exe`（或自己构建，见下）
+1. 从 [Releases](https://github.com/moseleee/FocusGuard/releases/latest) 下载 `FocusGuard.exe`（或自己构建，见下）
 2. 把它放进一个**可写**的文件夹（不要放 `Program Files`）
 3. 双击运行
 
@@ -73,8 +78,8 @@ Windows 10 / 11 · Python 3.10+（仅源码运行时需要）· MIT License
 ### 方式二：从源码运行
 
 ```bash
-git clone <repo-url>
-cd focus-guard
+git clone https://github.com/moseleee/FocusGuard.git
+cd FocusGuard
 pip install pillow          # 可选，没有也能跑，插画会退化
 python focus_guard.py
 ```
@@ -142,8 +147,6 @@ EXE 没有控制台，同样加 `--selftest` 运行，结果会写到同目录�
 | `app.log` | 运行轨迹（pythonw 无控制台，用文件代替 print） | 可删 |
 | `error.log` | 未捕获异常堆栈 | 崩溃时看 |
 
-> 从旧版本升级时，若目录里只有 `config_v2.json`，程序首次启动会自动复制成 `config.json`，设置不丢。
-
 ---
 
 ## 配置项
@@ -190,7 +193,7 @@ python -m venv .venv-build
 ## 项目结构
 
 ```
-focus-guard/
+FocusGuard/
 ├── focus_guard.py        主程序（单文件，约 3800 行）
 ├── manual.py             内置说明书（由 tools/sync_manual.py 生成，勿手改）
 ├── 使用说明.html          完整说明书（16 章，带界面示意图，可打印）

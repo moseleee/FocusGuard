@@ -186,14 +186,6 @@ APP_VERSION = "1.0.0"
 LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 
-# 兼容历史版本：老配置叫 config_v2.json，首次运行自动复制一份过来，用户设置不丢。
-_LEGACY_CONFIG = os.path.join(APP_DIR, "config_v2.json")
-if not os.path.exists(CONFIG_FILE) and os.path.exists(_LEGACY_CONFIG):
-    try:
-        shutil.copy2(_LEGACY_CONFIG, CONFIG_FILE)
-    except OSError:
-        pass
-
 SESSION_FILE = os.path.join(APP_DIR, "sessions.json")
 APP_LOG = os.path.join(APP_DIR, "app.log")
 ERROR_LOG = os.path.join(APP_DIR, "error.log")

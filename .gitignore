@@ -1,6 +1,5 @@
 # 用户数据（含窗口标题、学习记录、标签，绝不提交）
 config.json
-config_v2.json
 sessions.json
 focus_log.csv
 app.log

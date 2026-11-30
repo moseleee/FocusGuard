@@ -34,5 +34,4 @@
 - `--selftest` 无界面自检，全部在临时目录运行，不碰真实数据
 - 单文件 EXE（PyInstaller，约 18 MB），资源与数据路径分离：
   资源打进包，数据写在 EXE 同目录，只读目录自动回退 `%LOCALAPPDATA%`
-- 配置从 `config_v2.json` 自动迁移到 `config.json`
 - `tools/sync_manual.py` 保证内置说明书与 HTML 源同步
