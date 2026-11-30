@@ -5,6 +5,8 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](#)
 [![No Network](https://img.shields.io/badge/network-none-brightgreen.svg)](#)
 
+**中文** · [English](README.en.md)
+
 > 只看「窗口标题 / 进程名」的本地专注提醒工具。切到别的软件超过 5 秒，屏幕中央弹出置顶提醒，把你拉回学习窗口。
 
 **不截屏 · 不 OCR · 不联网 · 不上传 · 没有任何遥测**
@@ -197,6 +199,7 @@ FocusGuard/
 ├── focus_guard.py        主程序（单文件，约 3800 行）
 ├── manual.py             内置说明书（由 tools/sync_manual.py 生成，勿手改）
 ├── 使用说明.html          完整说明书（16 章，带界面示意图，可打印）
+├── README.en.md          English README
 ├── tools/
 │   └── sync_manual.py    HTML → manual.py 同步脚本
 ├── assets/
