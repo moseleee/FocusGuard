@@ -3790,7 +3790,18 @@ def main():
             except OSError:
                 pass
         else:
-            sys.stdout.write(text)
+            # 英文版 Windows / CI runner 的 stdout 可能是 cp1252 之类单字节编码，
+            # 直接写中文会抛 UnicodeEncodeError 把退出码变成 1。逐级降级兜底。
+            try:
+                sys.stdout.write(text)
+            except UnicodeEncodeError:
+                try:
+                    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+                    sys.stdout.buffer.flush()
+                except Exception:
+                    pass
+            except Exception:
+                pass
         sys.exit(0 if ok else 1)
 
     # 日志轮转由 append_file / log_event 统一处理（超限归档，不再直接删除）

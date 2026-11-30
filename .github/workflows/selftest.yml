@@ -8,6 +8,9 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # runner 默认 cp1252，自检输出含中文，强制 UTF-8 避免编码错误
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
 
