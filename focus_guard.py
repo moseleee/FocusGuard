@@ -212,7 +212,7 @@ if not os.path.isdir(ASSET_DIR):      # 兼容「EXE 旁边直接放 assets」�
     ASSET_DIR = os.path.join(APP_DIR, "assets")
 
 APP_NAME = "专注看门狗"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.1.0"
 
 LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")

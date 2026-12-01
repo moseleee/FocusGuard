@@ -28,8 +28,8 @@ def main():
     head = zh[:zh.index("<body>")]
     head = head.replace('<html lang="zh-CN" data-theme="dark">',
                         '<html lang="en" data-theme="dark">')
-    head = head.replace("<title>专注看门狗 1.0.2 · 使用说明</title>",
-                        "<title>Focus Guard 1.0.2 · Guide</title>")
+    head = head.replace("<title>专注看门狗 1.1.0 · 使用说明</title>",
+                        "<title>Focus Guard 1.1.0 · Guide</title>")
     tail = zh[zh.index('<button class="totop"'):]
     tail = tail.replace('aria-label="回到顶部"', 'aria-label="Back to top"')
 
