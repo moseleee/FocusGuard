@@ -2024,8 +2024,6 @@ class FocusGuard:
                 cursor="hand2", command=self.on_language_change)
             _rb.pack(side="left", padx=(0, 6), pady=2)
             self._hover(_rb, "neutral")
-        tk.Label(lrow, text="English / 中文", font=f_small, bg=self.CARD,
-                 fg=self.FAINT).pack(side="left", padx=(8, 0))
         prow = tk.Frame(ac, bg=self.CARD)
         prow.pack(fill="x", padx=14, pady=(0, 12))
         self.privacy_var = tk.BooleanVar(

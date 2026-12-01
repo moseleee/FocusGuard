@@ -349,7 +349,6 @@ EN = {
     "确定删除 %s %s 这条记录吗？\n删除后无法恢复。":
         "Delete the record %s %s?\nThis cannot be undone.",
     "我的数据_%s.csv": "focus_data_%s.csv",
-    "日期": "Date",
     "开始": "Start",
     "结束": "End",
     "专注(秒)": "Focus(s)",
