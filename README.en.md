@@ -1,5 +1,6 @@
 # Focus Guard
 
+[![Release](https://img.shields.io/github/v/release/moseleee/FocusGuard.svg)](https://github.com/moseleee/FocusGuard/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](#)
