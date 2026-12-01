@@ -10,7 +10,7 @@ import os
 import sys
 import tempfile
 
-sys.path.insert(0, r"D:\WorkBuddy output\2026-11-23-14-43-36\专注看门狗")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import tkinter as tk
 tk.Tk.mainloop = lambda self, *a, **k: None
@@ -55,7 +55,7 @@ def texts():
 
 print("== 默认中文 ==")
 check("lang=zh", i18n.get_lang() == "zh", i18n.get_lang())
-check("标题是中文", r.title() == "专注看门狗", r.title())
+check("标题是中文", r.title() == "专注守卫", r.title())
 t = texts()
 check("有「开始专注」", "开始专注" in t, t[:6])
 check("有「我的数据」", "我的数据" in t)
@@ -115,7 +115,7 @@ print("== 切回中文 ==")
 app._apply_language("zh")
 r.update()
 check("lang=zh", i18n.get_lang() == "zh")
-check("标题回中文", r.title() == "专注看门狗", r.title())
+check("标题回中文", r.title() == "专注守卫", r.title())
 check("我的数据窗口已关闭", app._stats_win is None or not app._stats_win.winfo_exists())
 check("标签回中文", app.cfg["tags"] == ["论文", "复习", "阅读", "尽调"], app.cfg["tags"])
 check("计时仍保留", app.study_total == 125.0)

@@ -11,14 +11,19 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+try:                      # 应用名跟 i18n 常量走，改名不用动本脚本
+    from i18n import APP_NAME_ZH, APP_NAME_EN
+except Exception:
+    APP_NAME_ZH, APP_NAME_EN = "专注守卫", "Focus Guard"
 
 # (源 HTML, 目标 py, 标题常量名, 内容常量名, 标题文案, 说明)
 PAIRS = [
     ("使用说明.html", "manual.py", "MANUAL_TITLE", "MANUAL_HTML",
-     "专注看门狗 · 使用说明",
+     APP_NAME_ZH + " · 使用说明",
      "内置中文说明书（由 tools/sync_manual.py 从 使用说明.html 生成，勿手改）。"),
     ("guide_en.html", "manual_en.py", "MANUAL_TITLE_EN", "MANUAL_HTML_EN",
-     "Focus Guard · Guide",
+     APP_NAME_EN + " · Guide",
      "English in-app guide (generated from guide_en.html by tools/sync_manual.py)."),
 ]
 

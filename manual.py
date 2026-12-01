@@ -4,14 +4,14 @@
 打包进 EXE 后由 manual.py / manual_en.py 提供，不依赖外部文件是否存在。
 """
 
-MANUAL_TITLE = "专注看门狗 · 使用说明"
+MANUAL_TITLE = "专注守卫 · 使用说明"
 
 MANUAL_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>专注看门狗 1.1.0 · 使用说明</title>
+<title>专注守卫 1.1.1 · 使用说明</title>
 <style>
 :root{
   --bg:#15161a; --panel:#1b1d22; --card:#22252b; --card2:#272b32;
@@ -207,7 +207,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
 <aside class="side" id="side">
   <div class="brand">
-    <div class="t">专注看门狗</div>
+    <div class="t">专注守卫</div>
     <div class="s">使用说明 · FOCUS GUARD</div>
   </div>
   <nav id="toc">
@@ -240,14 +240,14 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 <main>
   <header class="hero">
     <div class="eyebrow">本地专注监督工具</div>
-    <h1>专注看门狗 使用说明</h1>
+    <h1>专注守卫 使用说明</h1>
     <p>它只做一件事：当你在学习时切到别的地方超过 5 秒，就把你拉回来。全程本地运行，不截屏、不联网、不上传。</p>
     <div class="meta">
       <span class="chip">Windows 独立 EXE</span>
       <span class="chip">默认暂停，需要手动开始</span>
       <span class="chip">判定阈值 5 秒</span>
       <span class="chip">中英双语界面</span>
-      <span class="chip">v1.1.0 · 2026-12-01</span>
+      <span class="chip">v1.1.1 · 2026-12-01</span>
     </div>
   </header>
 
@@ -258,7 +258,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
     <h2><span class="num">01</span>一分钟上手</h2>
     <p class="lead">第一次用只需要三步，之后每次只要点一下。</p>
     <ol class="steps">
-      <li>双击桌面上的「专注看门狗」，或直接运行程序目录里的 <code>FocusGuard.exe</code>。</li>
+      <li>双击桌面上的「专注守卫」，或直接运行程序目录里的 <code>FocusGuard.exe</code>。</li>
       <li>打开你要学的东西（论文、课件、法条、网课），然后回到主界面点绿色的<b>「开始专注」</b>。</li>
       <li>去学。切到别的软件超过 5 秒，屏幕中央会弹出提醒，点「继续学习」或直接切回学习窗口即可。</li>
     </ol>
@@ -308,7 +308,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
     <div class="mock">
       <div class="mock-bar"><i></i><i></i><i></i></div>
       <div class="mock-body">
-        <div class="mk banner">专注看门狗 · 纯本地 · 不截屏 · 不联网<span class="pin">1</span></div>
+        <div class="mk banner">专注守卫 · 纯本地 · 不截屏 · 不联网<span class="pin">1</span></div>
         <div class="mk solid">大时钟 + 连续专注 + 本次累计 + 完成番茄 + 番茄钟开关与时长<span class="pin">2</span></div>
         <div class="mk solid">已暂停 / 看门中 · 当前窗口 · 判定原因 · 开始专注 / 暂停看门<span class="pin">3</span></div>
         <div class="mk solid">临时放行：5 / 10 / 15 / 30 分钟 · 自定义 · 立即恢复<span class="pin">4</span></div>
@@ -627,9 +627,9 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
   <!-- 16 -->
   <section id="s16">
     <h2><span class="num">16</span>版本与重新打包</h2>
-    <p class="lead">当前版本 <b>1.1.0</b>，单文件 EXE，约 18 MB。1.1 带来完整的中英双语界面：语言在「外观与隐私」里切换，右上角也能一键切；英文下整套文案、标签、日期与说明书一起变，切换时计时与统计不中断。</p>
+    <p class="lead">当前版本 <b>1.1.1</b>，单文件 EXE，约 18 MB。1.1.1 起软件更名为「专注守卫」（英文名仍是 Focus Guard）：界面标题、横幅、提示框、说明书里的名字都换过了，数据和配置照旧读取，不用重新设置。</p>
     <h3>日常启动</h3>
-    <p>双击桌面「专注看门狗」；或直接运行程序目录里的 <code>FocusGuard.exe</code>。源码版入口 <code>start_focus_guard.bat</code> 仍然保留，作为备用（需要本机有 Python 3.10+，会自动跳过微软商店的假 python）。</p>
+    <p>双击桌面「专注守卫」；或直接运行程序目录里的 <code>FocusGuard.exe</code>。源码版入口 <code>start_focus_guard.bat</code> 仍然保留，作为备用（需要本机有 Python 3.10+，会自动跳过微软商店的假 python）。</p>
     <h3>自检</h3>
     <p>怀疑环境有问题时，在命令行跑 <code>python focus_guard.py --selftest</code>。它会在临时目录里检查主题色板、配置清洗、会话读写、跨午夜显示、CSV 转义、日志脱敏、判定逻辑和说明书解析，<b>不会碰你的真实数据</b>，最后打印「N 项通过」。</p>
     <h3>改了代码之后</h3>
@@ -644,7 +644,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
     <h3>开源仓库</h3>
     <p>源码以 MIT 许可证发布。仓库里<b>不含任何个人数据</b>：<code>config.json</code>、<code>sessions.json</code>、<code>focus_log.csv</code>、<code>app.log</code>、<code>error.log</code> 全部写进了 <code>.gitignore</code>，EXE 二进制走 Release 单独上传。</p>
     <hr>
-    <p style="color:var(--faint);font-size:12.5px">专注看门狗 1.1.0 · 本地运行 · 不截屏 · 不联网 · 数据全部保存在程序所在目录</p>
+    <p style="color:var(--faint);font-size:12.5px">专注守卫 1.1.1 · 本地运行 · 不截屏 · 不联网 · 数据全部保存在程序所在目录</p>
   </section>
 
   </div>

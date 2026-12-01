@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-专注看门狗 — 本地专注看门器
+专注守卫 — 本地专注守卫器
 ================================================================
 
 一个只看「窗口标题 / 进程名」的专注提醒工具：切到别的软件超过 5 秒，
@@ -66,11 +66,13 @@ except Exception:
 
 try:                         # 中英文文案表；缺失时退化为纯中文，界面不受影响
     from i18n import (TAGS as TAGS_BY_LANG, LANG_NAMES, get_lang, is_en,
-                      set_lang, theme_label, tr, weekday_label)
+                      set_lang, theme_label, tr, weekday_label,
+                      APP_NAME_ZH, APP_NAME_EN)
 except Exception:
     TAGS_BY_LANG = {"zh": ["论文", "复习", "阅读", "尽调"],
                     "en": ["Thesis", "Review", "Reading", "Diligence"]}
     LANG_NAMES = {"zh": "中文", "en": "English"}
+    APP_NAME_ZH, APP_NAME_EN = "专注守卫", "Focus Guard"
 
     def set_lang(code):
         return "zh"
@@ -211,8 +213,8 @@ ASSET_DIR = os.path.join(BUNDLE_DIR, "assets")
 if not os.path.isdir(ASSET_DIR):      # 兼容「EXE 旁边直接放 assets」的绿色用法
     ASSET_DIR = os.path.join(APP_DIR, "assets")
 
-APP_NAME = "专注看门狗"
-APP_VERSION = "1.1.0"
+APP_NAME = APP_NAME_ZH      # 中文名由 i18n.APP_NAME_ZH 决定，改名只改那一处
+APP_VERSION = "1.1.1"
 
 LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -2382,7 +2384,7 @@ class FocusGuard:
                                    image=self.banner_img)
             except Exception:
                 pass
-        c.create_text(22, 28, text=tr("专注看门狗"),
+        c.create_text(22, 28, text=tr(APP_NAME),
                       font=("Microsoft YaHei", 17, "bold"),
                       fill=self.BANNER_INK, anchor="w")
         c.create_text(22, 54, text=tr("FOCUS GUARD  ·  专注计时"),
@@ -2625,7 +2627,7 @@ class FocusGuard:
             if root_hwnd is not None and info["hwnd"] == root_hwnd:
                 self._end_distract(as_study=False)
                 self._close_popup()
-                self._set_state(tr("专注中"), tr("已回到看门狗界面，本轮分心结束"),
+                self._set_state(tr("专注中"), tr("已回到%s界面，本轮分心结束") % APP_NAME,
                                 self.GREEN, info, tr("已回到学习"))
             return
 
@@ -4008,7 +4010,7 @@ def run_selftest():
             failed.append(name)
             print("  FAIL %s %s" % (name, extra))
 
-    print("专注看门狗 %s 自检（临时目录：%s）" % (APP_VERSION, tmp))
+    print("%s %s 自检（临时目录：%s）" % (APP_NAME, APP_VERSION, tmp))
 
     # 主题：四套齐全、token 一致、同主题色值唯一
     check("主题数量 >= 4", len(THEME_ORDER) >= 4, len(THEME_ORDER))
@@ -4170,9 +4172,9 @@ def main():
         try:
             r = tk.Tk()
             r.withdraw()
-            messagebox.showwarning(tr("专注看门狗"),
-                                   tr("已经有一个专注看门狗在运行了。\n"
-                                      "请查看任务栏或已打开的窗口。"))
+            messagebox.showwarning(tr(APP_NAME),
+                                   tr("已经有一个%s在运行了。\n"
+                                      "请查看任务栏或已打开的窗口。") % APP_NAME)
             r.destroy()
         except Exception:
             pass
@@ -4193,7 +4195,7 @@ def main():
         try:
             r = tk.Tk()
             r.withdraw()
-            messagebox.showerror(tr("专注看门狗启动失败"), tb[-1200:])
+            messagebox.showerror(tr("%s启动失败") % APP_NAME, tb[-1200:])
             r.destroy()
         except Exception:
             pass

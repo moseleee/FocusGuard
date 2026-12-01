@@ -1,4 +1,4 @@
-# 专注看门狗 · Focus Guard
+# 专注守卫 · Focus Guard
 
 [![Release](https://img.shields.io/github/v/release/moseleee/FocusGuard.svg)](https://github.com/moseleee/FocusGuard/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

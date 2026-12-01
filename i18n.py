@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""专注看门狗 · 中英文文案与语言切换。
+"""专注守卫 · 中英文文案与语言切换。
 
 设计取舍：以「中文原文」作为 key，英文表负责映射。
 - 好处：原有界面代码只需在字面量外面套一层 tr()，不引入几百个抽象 key，
@@ -12,6 +12,12 @@
 
 LANG = "zh"
 LANG_NAMES = {"zh": "中文", "en": "English"}
+
+# ---------------- 应用名 ----------------
+# 改名只改这两行：界面标题、横幅、提示框、说明书标题、README 里的名字都从这里取。
+# 文案里凡是带品牌名的句子都用 %s 占位，不写死中文名。
+APP_NAME_ZH = "专注守卫"
+APP_NAME_EN = "Focus Guard"
 
 # 默认标签按语言区分：新装英文版不该出现一屏中文标签。
 TAGS = {
@@ -42,8 +48,6 @@ def tr(zh, **kw):
 
 EN = {
     # ---------- 应用 / 主题 ----------
-    "专注看门狗": "Focus Guard",
-    "专注看门狗 · 使用说明": "Focus Guard · Guide",
     "暖米白 · 番茄": "Warm · Tomato",
     "夜读 · 深色": "Night · Dark",
     "薄荷 · 清爽": "Mint · Fresh",
@@ -113,7 +117,7 @@ EN = {
     "待机": "Idle",
     "已放行": "Paused",
     "目标已丢失": "Target lost",
-    "已回到看门狗界面，本轮分心结束": "Back in Focus Guard — distraction ended",
+    "已回到%s界面，本轮分心结束": "Back in %s — distraction ended",
     "已回到学习": "Back to study",
     "番茄钟休息中 · 剩余 %s，不判定分心": "Pomodoro break · %s left, no checks",
     "休息中（免打扰）": "Break (quiet)",
@@ -384,10 +388,14 @@ EN = {
     "看门已继续": "Watching resumed",
     "退出，看门时长 %s，累计专注 %s，番茄 %d 个，已静默入库":
         "Exit — watched %s, focused %s, %d tomatoes, saved silently",
-    "已经有一个专注看门狗在运行了。\n请查看任务栏或已打开的窗口。":
-        "Focus Guard is already running.\nCheck the taskbar or the open window.",
-    "专注看门狗启动失败": "Focus Guard failed to start",
+    "已经有一个%s在运行了。\n请查看任务栏或已打开的窗口。":
+        "%s is already running.\nCheck the taskbar or the open window.",
+    "%s启动失败": "%s failed to start",
 }
+
+# 品牌名相关的两条由常量拼出来，改 APP_NAME_ZH / APP_NAME_EN 即全局生效
+EN[APP_NAME_ZH] = APP_NAME_EN
+EN[APP_NAME_ZH + " · 使用说明"] = APP_NAME_EN + " · Guide"
 
 # 主题按钮文案：theme 名 -> (中文, English)
 THEME_LABELS = {

@@ -13,7 +13,7 @@ import tempfile
 import tkinter as tk
 from tkinter import font as tkfont
 
-sys.path.insert(0, r"D:\WorkBuddy output\2026-11-23-14-43-36\专注看门狗")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 tk.Tk.mainloop = lambda self, *a, **k: None
 

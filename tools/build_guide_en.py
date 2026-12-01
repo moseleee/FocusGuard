@@ -9,12 +9,19 @@
 """
 import io
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ZH = os.path.join(ROOT, "使用说明.html")
 BODY = os.path.join(ROOT, "docs", "guide_body_en.html")
 OUT = os.path.join(ROOT, "guide_en.html")
+
+sys.path.insert(0, ROOT)
+try:                      # 应用名与版本都从主源码取，改名 / 升版不用动本脚本
+    from i18n import APP_NAME_EN
+except Exception:
+    APP_NAME_EN = "Focus Guard"
 
 
 def main():
@@ -28,8 +35,12 @@ def main():
     head = zh[:zh.index("<body>")]
     head = head.replace('<html lang="zh-CN" data-theme="dark">',
                         '<html lang="en" data-theme="dark">')
-    head = head.replace("<title>专注看门狗 1.1.0 · 使用说明</title>",
-                        "<title>Focus Guard 1.1.0 · Guide</title>")
+    # 标题里的版本号从中文版直接取，免得每次发版都要改这里
+    m = re.search(r"<title>.*?(\d+\.\d+\.\d+).*?</title>", zh)
+    ver = (" " + m.group(1)) if m else ""
+    head = re.sub(r"<title>.*?</title>",
+                  "<title>%s%s · Guide</title>" % (APP_NAME_EN, ver),
+                  head, count=1)
     tail = zh[zh.index('<button class="totop"'):]
     tail = tail.replace('aria-label="回到顶部"', 'aria-label="Back to top"')
 
