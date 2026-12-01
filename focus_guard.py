@@ -212,7 +212,7 @@ if not os.path.isdir(ASSET_DIR):      # 兼容「EXE 旁边直接放 assets」�
     ASSET_DIR = os.path.join(APP_DIR, "assets")
 
 APP_NAME = "专注看门狗"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -2006,15 +2006,20 @@ class FocusGuard:
                  fg=self.INK).pack(side="left")
         tk.Label(ah, text=tr("切换即时生效 · 本地保存"), font=f_small,
                  bg=self.CARD, fg=self.GRAY).pack(side="right")
-        trow = tk.Frame(ac, bg=self.CARD)
-        trow.pack(fill="x", padx=14, pady=(0, 8))
-        tk.Label(trow, text=tr("主题"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY, width=6, anchor="w").pack(side="left")
+        # 主题 / 语言两行用 grid 排：左边标签列按当前语言的实际宽度自动撑开，
+        # 英文的 "Language" 比「语言」长，右边的选项按钮就跟着往右让，不会被压住。
+        agrid = tk.Frame(ac, bg=self.CARD)
+        agrid.pack(fill="x", padx=14, pady=(0, 8))
+        tk.Label(agrid, text=tr("主题"), font=f_small, bg=self.CARD,
+                 fg=self.GRAY, anchor="w").grid(row=0, column=0, sticky="w",
+                                                padx=(0, 10), pady=2)
+        trow = tk.Frame(agrid, bg=self.CARD)
+        trow.grid(row=0, column=1, sticky="w", pady=2)
         self._theme_var = tk.StringVar(value=self.theme["name"])
         for _key in THEME_ORDER:
             _rb = tk.Radiobutton(
                 trow, text=theme_label(_key, THEMES[_key]["label"]), variable=self._theme_var,
-                value=_key, indicatoron=0, width=13, font=f_small,
+                value=_key, indicatoron=0, font=f_small,
                 bg=self.NEUTRAL, fg=self.NEUTRAL_FG, selectcolor=self.CORAL,
                 activebackground=self.NEUTRAL_HOVER, relief="flat", bd=0,
                 cursor="hand2", command=self.on_theme_change)
@@ -2022,10 +2027,11 @@ class FocusGuard:
             self._hover(_rb, "neutral")
 
         # 语言：中 / 英，切换后整窗重建（Tkinter 没有运行时换文案的机制）
-        lrow = tk.Frame(ac, bg=self.CARD)
-        lrow.pack(fill="x", padx=14, pady=(0, 8))
-        tk.Label(lrow, text=tr("语言"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY, width=6, anchor="w").pack(side="left")
+        tk.Label(agrid, text=tr("语言"), font=f_small, bg=self.CARD,
+                 fg=self.GRAY, anchor="w").grid(row=1, column=0, sticky="w",
+                                                padx=(0, 10), pady=2)
+        lrow = tk.Frame(agrid, bg=self.CARD)
+        lrow.grid(row=1, column=1, sticky="w", pady=2)
         self._lang_var = tk.StringVar(value=get_lang())
         for _code in ("zh", "en"):
             _rb = tk.Radiobutton(
@@ -2117,6 +2123,7 @@ class FocusGuard:
         self.lbl_footer.pack(fill="x", padx=18, pady=(2, 4))
 
         # 按实际内容高度定初始窗口；用户上次调整过则恢复其尺寸
+        self._fit_text_widths()          # 先按当前语言的实际字宽补齐写死的宽度
         self.root.update_idletasks()
         if rebuild:
             # 重建时保持当前窗口尺寸，只补足内容所需的最小宽度（英文文案普遍更长）
@@ -2143,6 +2150,71 @@ class FocusGuard:
         self.root.protocol("WM_DELETE_WINDOW", self.request_quit)
         self._refresh_rules()
         self._draw_timer()
+
+    def _fit_text_widths(self, host=None):
+        """按当前语言的实际字宽修正写死的字符宽度。
+
+        Tk 的 width= 以「平均字符宽」为单位，同一句文案换成英文会变长：
+        width=6 的「语言」列装不下 "Language"，字被裁掉后有按钮压上来。
+        界面每次切语言都会整窗重建，所以在这里统一量一遍——不够就加宽，
+        够了一律不动（避免把界面撑大）。
+
+        同一组的还有两种要一起加宽，否则会一长一短：
+        · 同一父容器里的分段单选（主题、本周/本月这类 indicatoron=0）；
+        · 同一窗口里原本等宽的标签列（编辑框左侧文字，要保持竖直对齐）。
+        """
+        try:
+            top = host if host is not None else self.root
+            widgets = []
+
+            def walk(w):
+                widgets.append(w)
+                for c in w.winfo_children():
+                    walk(c)
+
+            walk(top)
+            radio_groups, label_groups = {}, {}
+            for w in widgets:
+                try:
+                    cls = w.winfo_class()
+                    if cls not in ("Label", "Button", "Radiobutton", "Checkbutton"):
+                        continue
+                    keys = w.keys()
+                    if "width" not in keys or "text" not in keys:
+                        continue
+                    text = str(w.cget("text"))
+                    if not text:
+                        continue
+                    cur = int(w.cget("width"))
+                    if cur <= 0:
+                        continue
+                    fnt = tkfont.Font(root=top, font=w.cget("font"))
+                    unit = max(1, fnt.measure("0"))
+                    need = fnt.measure(text) + 12       # 左右各留一点内边距
+                    want = max(cur, -(-need // unit))
+                    if want > cur:
+                        w.configure(width=want)
+                    if cls == "Radiobutton" and str(w.cget("indicatoron")) == "0":
+                        radio_groups.setdefault(id(w.master), []).append(w)
+                    elif cls == "Label":
+                        label_groups.setdefault((cur, str(w.cget("font"))),
+                                                []).append(w)
+                except Exception:
+                    continue
+            for sibs in radio_groups.values():
+                if len(sibs) >= 2:
+                    widest = max(int(x.cget("width")) for x in sibs)
+                    for x in sibs:
+                        if int(x.cget("width")) != widest:
+                            x.configure(width=widest)
+            for sibs in label_groups.values():
+                if len(sibs) >= 2:      # 等宽标签列统一放宽，保持左对齐
+                    widest = max(int(x.cget("width")) for x in sibs)
+                    for x in sibs:
+                        if int(x.cget("width")) != widest:
+                            x.configure(width=widest)
+        except Exception:
+            pass
 
     # ---------------- 计时 / 番茄钟 ----------------
     def _load_images(self):
@@ -2845,6 +2917,7 @@ class FocusGuard:
                   bg=self.BLUE, fg=self.ON_PRIMARY, relief="flat", command=do_lock).pack(side="right")
         tk.Button(brow, text=tr("取消"), font=("Microsoft YaHei", 9), width=8,
                   command=dlg.destroy).pack(side="right", padx=8)
+        self._fit_text_widths(dlg)      # 英文 "Lock selected" 比「锁定选中」长
         refresh()
 
     # ---------------- 「这一刻算学习」 / 规则管理 ----------------
@@ -3121,6 +3194,7 @@ class FocusGuard:
                        command=win.destroy)
         _c.pack(side="right", padx=(0, 8))
         self._hover(_c, "neutral")
+        self._fit_text_widths(win)      # "Full guide in browser" 比「浏览器完整版」长
 
         body = tk.Frame(win, bg=self.BG)
         body.pack(fill="both", expand=True, padx=16, pady=(0, 14))
@@ -3342,6 +3416,7 @@ class FocusGuard:
             bg=self.BG, fg=self.GRAY)
         self._stats_hint.pack(fill="x", padx=18, pady=(0, 6))
         win.protocol("WM_DELETE_WINDOW", win.destroy)
+        self._fit_text_widths(win)       # 「本周/本月」这类按钮英文更长，先补宽
         self._stats_refresh()
         # 尺寸按内容实测决定：外文更长的文案不会把底部按钮挤出窗口
         try:
@@ -3799,6 +3874,7 @@ class FocusGuard:
         b.pack(side="right")
         self._hover(b, "success")
         dlg.protocol("WM_DELETE_WINDOW", finish)
+        self._fit_text_widths(dlg)      # 左侧标签列按英文长度统一放宽
 
         def on_destroy(event):
             # 父窗口被关掉时子对话框随之销毁，不会走 finish()，这里补上锁复位

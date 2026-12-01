@@ -11,7 +11,7 @@ MANUAL_HTML_EN = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Focus Guard 1.0.1 · Guide</title>
+<title>Focus Guard 1.0.2 · Guide</title>
 <style>
 :root{
   --bg:#15161a; --panel:#1b1d22; --card:#22252b; --card2:#272b32;
@@ -247,7 +247,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
       <span class="chip">Starts paused on purpose</span>
       <span class="chip">5-second threshold</span>
       <span class="chip">UI in Chinese and English</span>
-      <span class="chip">v1.0.1 · 2026-12-01</span>
+      <span class="chip">v1.0.2 · 2026-12-01</span>
     </div>
   </header>
 
@@ -499,7 +499,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
   <section id="s16">
     <h2><span class="num">16</span>Version and building</h2>
-    <p class="lead">1.0.1 — bug-fix release: long English labels no longer get clipped at narrow window widths, the pomodoro settings sit on their own rows again, and the "My data" window sizes itself to its content.</p>
+    <p class="lead">1.0.2 — another UI bug-fix release: in the English interface a short label such as "Language" grows wider, and the buttons next to it now shift right instead of sitting on top of the text. Every fixed-width button and label is re-measured against the current language and widened when needed.</p>
     <p>Run from source:</p>
     <ul>
       <li><code>python focus_guard.py</code> — GUI (use <code>pythonw.exe</code> on Windows for no console)</li>
