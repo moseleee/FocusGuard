@@ -341,6 +341,8 @@ EN = {
     " · 标签「%s」": ' · tag "%s"',
     "共 %d 条记录%s%s · 双击一行可编辑 · sessions.json%s":
         "%d records%s%s · double-click to edit · sessions.json%s",
+    " · 双击一行可编辑 · sessions.json":
+        " · double-click a row to edit · sessions.json",
     "未分类": "Untagged",
     "新增记录": "New record",
     "编辑记录": "Edit record",

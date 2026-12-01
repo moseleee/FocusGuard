@@ -212,7 +212,7 @@ if not os.path.isdir(ASSET_DIR):      # 兼容「EXE 旁边直接放 assets」�
     ASSET_DIR = os.path.join(APP_DIR, "assets")
 
 APP_NAME = "专注看门狗"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 
 LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -1805,8 +1805,13 @@ class FocusGuard:
                       highlightbackground=self.BORDER, highlightthickness=1)
         tc.pack(fill="x", padx=16, pady=(12, 8))
 
+        # 上排：时钟 + 竖分隔 + 右侧统计；下面再放番茄钟设置。
+        # 必须先各自装进独立的行容器，否则 pack 会把后面的行也摆到同一横排里挤压。
+        toprow = tk.Frame(tc, bg=self.CARD)
+        toprow.pack(fill="x")
+
         # 只留裸时钟：进度环的 arc 在极小 extent 下会被 Tk 渲染成整圈（第 2 秒全红）
-        ringbox = tk.Frame(tc, bg=self.CARD)
+        ringbox = tk.Frame(toprow, bg=self.CARD)
         ringbox.pack(side="left", padx=(16, 12), pady=(14, 12))
         self.lbl_clock = tk.Label(ringbox, text="00:00", width=6,
                                   font=("Consolas", 33, "bold"),
@@ -1816,10 +1821,10 @@ class FocusGuard:
                                       font=("Microsoft YaHei", 9),
                                       bg=self.CARD, fg=self.GRAY, anchor="w")
         self.lbl_clock_sub.pack(anchor="w", pady=(2, 0))
-        tk.Frame(tc, bg=self.TRACK, width=1).pack(side="left", fill="y",
-                                                  pady=16)
+        tk.Frame(toprow, bg=self.TRACK, width=1).pack(side="left", fill="y",
+                                                      pady=16)
 
-        right = tk.Frame(tc, bg=self.CARD)
+        right = tk.Frame(toprow, bg=self.CARD)
         right.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=12)
         self.lbl_ring_state = tk.Label(right, text=tr("连续专注"), font=f_small,
                                        bg=self.CARD, fg=self.GRAY, anchor="w")
@@ -1896,12 +1901,13 @@ class FocusGuard:
                                    wraplength=560, justify="left")
         self.lbl_window.pack(fill="x", padx=14, pady=(6, 2))
         self.lbl_judge = tk.Label(sc, text=tr("判定：—"), font=f_small, bg=self.CARD,
-                                  fg=self.GRAY, anchor="w")
+                                  fg=self.GRAY, anchor="w", justify="left",
+                                  wraplength=560)
         self.lbl_judge.pack(fill="x", padx=14, pady=(0, 10))
 
         # ---- 控制行 ----
         row = tk.Frame(self.content, bg=self.BG)
-        row.pack(fill="x", padx=16, pady=(2, 8))
+        row.pack(fill="x", padx=16, pady=(2, 4))
         self.btn_pause = tk.Button(row, text=tr("开始专注"), font=f_body, width=12,
                                    bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
                                    activebackground=self.SUCCESS_HOVER, cursor="hand2",
@@ -1920,8 +1926,14 @@ class FocusGuard:
                        command=self.open_manual)
         _h.pack(side="left", padx=(0, 8))
         self._hover(_h, "neutral")
-        tk.Label(row, text=tr("阈值 %d 秒 · 每 %d 秒检测") % (self.threshold, self.poll),
-                 font=f_small, bg=self.BG, fg=self.GRAY).pack(side="right")
+
+        # 阈值说明单独占一行右对齐：英文比中文长，塞在按钮右侧会被右边缘裁掉
+        hintrow = tk.Frame(self.content, bg=self.BG)
+        hintrow.pack(fill="x", padx=18, pady=(0, 6))
+        self.lbl_hint = tk.Label(
+            hintrow, text=tr("阈值 %d 秒 · 每 %d 秒检测") % (self.threshold, self.poll),
+            font=f_small, bg=self.BG, fg=self.GRAY, anchor="e")
+        self.lbl_hint.pack(side="right")
 
         # ---- 临时放行（快捷暂停） ----
         qc = tk.Frame(self.content, bg=self.CARD,
@@ -2024,8 +2036,9 @@ class FocusGuard:
                 cursor="hand2", command=self.on_language_change)
             _rb.pack(side="left", padx=(0, 6), pady=2)
             self._hover(_rb, "neutral")
+        # 隐私勾选与日志轮转分两行：英文文案较长，挤一行会把「轮转上限」那段裁掉
         prow = tk.Frame(ac, bg=self.CARD)
-        prow.pack(fill="x", padx=14, pady=(0, 12))
+        prow.pack(fill="x", padx=14, pady=(0, 6))
         self.privacy_var = tk.BooleanVar(
             value=bool(self.cfg["privacy_process_only"]))
         tk.Checkbutton(prow, text=tr("日志只记进程名（隐藏窗口标题）"),
@@ -2033,16 +2046,18 @@ class FocusGuard:
                        bg=self.CARD, fg=self.INK, activebackground=self.CARD,
                        selectcolor=self.CARD,
                        command=self.on_privacy_change).pack(side="left")
-        tk.Label(prow, text=tr("轮转上限"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left", padx=(14, 4))
+        lrow2 = tk.Frame(ac, bg=self.CARD)
+        lrow2.pack(fill="x", padx=14, pady=(0, 12))
+        tk.Label(lrow2, text=tr("轮转上限"), font=f_small, bg=self.CARD,
+                 fg=self.GRAY).pack(side="left", padx=(0, 4))
         self.log_kb_var = tk.StringVar(value=str(self.cfg["log_max_kb"]))
-        _sp = tk.Spinbox(prow, from_=64, to=8192, increment=64, width=6,
+        _sp = tk.Spinbox(lrow2, from_=64, to=8192, increment=64, width=6,
                          textvariable=self.log_kb_var, font=f_small,
                          bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid",
                          bd=1, justify="center", command=self.on_log_kb_change)
         _sp.pack(side="left")
         _sp.bind("<FocusOut>", lambda e: self.on_log_kb_change())
-        tk.Label(prow, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_small,
+        tk.Label(lrow2, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_small,
                  bg=self.CARD, fg=self.GRAY).pack(side="left", padx=(6, 0))
 
         # ---- 模式区 ----
@@ -2338,6 +2353,7 @@ class FocusGuard:
         try:
             self.lbl_window.configure(wraplength=max(300, w - 60))
             self.lbl_target.configure(wraplength=max(280, w - 130))
+            self.lbl_judge.configure(wraplength=max(300, w - 60))
         except Exception:
             pass
 
@@ -3208,8 +3224,7 @@ class FocusGuard:
         self._dlg = None
         win.title(tr("我的数据 · 专注记录"))
         win.configure(bg=self.BG)
-        win.geometry("980x680")
-        win.minsize(780, 500)
+        win.minsize(910, 580)
         try:
             if self.badge_img:
                 win.iconphoto(True, self.badge_img)
@@ -3286,12 +3301,13 @@ class FocusGuard:
                 "tomato", "note", "source")
         heads = (tr("日期"), tr("时段"), tr("标签"), tr("专注"), tr("看门"), tr("分心"),
                  tr("番茄"), tr("备注"), tr("来源"))
-        widths = (100, 106, 82, 82, 82, 76, 54, 168, 60)
+        # 宽度按英文表头留足，且设 minwidth：窗口变窄时不再把表头挤成省略号
+        widths = (100, 106, 84, 82, 84, 88, 78, 168, 62)
         self.tree = ttk.Treeview(tablef, columns=cols, show="headings",
-                                 selectmode="browse", height=12)
+                                 selectmode="browse", height=6)
         for c, h, w in zip(cols, heads, widths):
             self.tree.heading(c, text=h)
-            self.tree.column(c, width=w,
+            self.tree.column(c, width=w, minwidth=w, stretch=(c == "note"),
                              anchor="w" if c in ("note", "tag") else "center")
         sb = ttk.Scrollbar(tablef, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
@@ -3327,6 +3343,17 @@ class FocusGuard:
         self._stats_hint.pack(fill="x", padx=18, pady=(0, 6))
         win.protocol("WM_DELETE_WINDOW", win.destroy)
         self._stats_refresh()
+        # 尺寸按内容实测决定：外文更长的文案不会把底部按钮挤出窗口
+        try:
+            win.update_idletasks()
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            need_w = max(980, win.winfo_reqwidth() + 10)
+            need_h = max(680, win.winfo_reqheight() + 10)
+            w = min(need_w, sw - 80)
+            h = min(need_h, sh - 110)
+            win.geometry("%dx%d+%d+%d" % (w, h, (sw - w) // 2, max(0, (sh - h) // 2 - 30)))
+        except Exception:
+            win.geometry("980x680")
 
     def _stats_refresh(self):
         rows = load_sessions()
@@ -3515,9 +3542,18 @@ class FocusGuard:
         tail = "" if cnt else tr("（完成一次专注后自动生成，或点「＋ 新增记录」手动补录）")
         extra = "" if p0 is None else tr(" · 当前范围 %d 条") % cnt
         tagtxt = (tr(" · 标签「%s」") % tag_filter) if tag_filter else ""
-        self._stats_hint.configure(
-            text=tr("共 %d 条记录%s%s · 双击一行可编辑 · sessions.json%s")
-                 % (len(rows), extra, tagtxt, tail))
+        if is_en():
+            # 英文单个记录要用单数，直译会变成 "1 records"
+            head = ("%d record" if len(rows) == 1 else "%d records") % len(rows)
+            if p0 is not None:
+                head += " · %d in range" % cnt
+            if tag_filter:
+                head += ' · tag "%s"' % tag_filter
+            text = head + tr(" · 双击一行可编辑 · sessions.json") + tail
+        else:
+            text = tr("共 %d 条记录%s%s · 双击一行可编辑 · sessions.json%s") % (
+                len(rows), extra, tagtxt, tail)
+        self._stats_hint.configure(text=text)
 
     def _draw_chart(self):
         """按当前分箱画「按标签堆叠」柱状图，顶部带图例。"""
