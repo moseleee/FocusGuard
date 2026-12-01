@@ -22,13 +22,17 @@ if not defined PY goto NOPY
 "%PY%" -c "import PyInstaller" >nul 2>nul
 if errorlevel 1 goto NODEPS
 
-rem --- keep the in-app manual in sync with the HTML source ---
+rem --- keep the in-app manuals in sync with the HTML sources ---
+if exist "tools\build_guide_en.py" (
+  "%PY%" tools\build_guide_en.py
+  if errorlevel 1 goto FAIL
+)
 if exist "tools\sync_manual.py" (
   "%PY%" tools\sync_manual.py
   if errorlevel 1 goto FAIL
 )
 
-"%PY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name FocusGuard --icon focus_guard.ico --add-data "assets/banner.png;assets" --add-data "assets/tomato_badge.png;assets" --hidden-import manual --hidden-import PIL.Image --hidden-import PIL.ImageTk --hidden-import PIL._tkinter_finder "%APP%"
+"%PY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name FocusGuard --icon focus_guard.ico --add-data "assets/banner.png;assets" --add-data "assets/tomato_badge.png;assets" --hidden-import manual --hidden-import manual_en --hidden-import i18n --hidden-import PIL.Image --hidden-import PIL.ImageTk --hidden-import PIL._tkinter_finder "%APP%"
 if errorlevel 1 goto FAIL
 copy /y "dist\FocusGuard.exe" "FocusGuard.exe" >nul
 if errorlevel 1 goto FAIL

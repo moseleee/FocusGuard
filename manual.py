@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""内置使用说明书（由 tools/sync_manual.py 从 使用说明.html 生成，勿手改）。
+"""内置中文说明书（由 tools/sync_manual.py 从 使用说明.html 生成，勿手改）。
 
-打包进 EXE 后，软件内「使用说明」窗口与「用浏览器打开完整版」都读这里，
-不依赖外部文件是否存在。改完 HTML 后需重新生成本文件。
+打包进 EXE 后由 manual.py / manual_en.py 提供，不依赖外部文件是否存在。
 """
 
 MANUAL_TITLE = "专注看门狗 · 使用说明"
@@ -247,6 +246,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
       <span class="chip">Windows 独立 EXE</span>
       <span class="chip">默认暂停，需要手动开始</span>
       <span class="chip">判定阈值 5 秒</span>
+      <span class="chip">中英双语界面</span>
       <span class="chip">v1.0.0 · 2026-11-30</span>
     </div>
   </header>
@@ -536,6 +536,14 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
     <p>开启时，日志里的窗口标题统一写成 <code>[标题已隐藏]</code>，只保留程序名。你在处理尽调材料、论文时，文件名和当事人姓名不会以明文落盘。需要完整标题排查问题时，可以关掉它。</p>
     <h3>轮转上限</h3>
     <p>默认 <b>512 KB</b>，可调 64–8192 KB。任一日志超过上限就归档为 <code>.1</code>、<code>.2</code>、<code>.3</code>，保留最近三份，最老的一份丢弃——不会因为日志越来越大把磁盘塞满。</p>
+    <h3>界面语言（中文 / English）</h3>
+    <p>「外观与隐私」里选 <b>中文</b> 或 <b>English</b>，整个界面立即换成对应语言；也可以点横幅右上角那个小小的 <b>EN / 中文</b> 直接切。</p>
+    <ul>
+      <li>切换是<b>整窗重建</b>：正在计的时、连续专注、番茄数、统计、标签全部保留，不会清零。</li>
+      <li>「我的数据」「使用说明」这些子窗口会先关掉，切完重开即可看到新语言的版本。</li>
+      <li>内置说明书有两份：中文 16 章全量版，英文为同样章节的完整英文版。</li>
+      <li>新装英文版时，默认标签会给英文的 Thesis / Review / Reading / Diligence；你手动改过的标签不会被替换。</li>
+    </ul>
   </section>
 
   <!-- 14 -->

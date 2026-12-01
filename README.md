@@ -38,6 +38,7 @@ Windows 10 / 11 · Python 3.10+（仅源码运行时需要）· MIT License
 | 会话标签 | 内置「论文 / 复习 / 阅读 / 尽调」，可自定义增删改；「我的数据」可按标签筛选与堆叠统计 |
 | 我的数据 | 会话列表（可编辑 / 删除 / 补录）、按周/月/全部汇总、近 30 天柱状图、导出 CSV |
 | 四套主题 | 暖米白 / 夜读深色 / 薄荷 / 雾蓝，切换即时生效并记住 |
+| 中英双语 | 界面语言可切中文 / English，切换时计时与统计原样保留；说明书中英各一份 |
 | 日志脱敏 | 默认只记进程名，窗口标题写成 `[标题已隐藏]`，适合处理敏感材料 |
 | 日志轮转 | 单个日志超限自动归档 `.1/.2/.3`，保留 3 份 |
 | 内置说明书 | 16 章说明编进 EXE，换电脑只拷一个 exe 也能看 |
@@ -54,7 +55,7 @@ Windows 10 / 11 · Python 3.10+（仅源码运行时需要）· MIT License
 ├──────────────────────────────────────────────┤
 │  临时放行：5 / 10 / 15 / 30 · 自定义 · 立即恢复│
 │  本次标签：论文 复习 阅读 尽调 · 管理标签      │
-│  外观与隐私：4 套主题 · 日志脱敏 · 轮转上限    │
+│  外观与隐私：主题 · 语言 · 日志脱敏 · 轮转上限 │
 │  模式：智能判定 / 聚焦模式                     │
 │  误判纠正：这一刻算学习 · 管理规则             │
 │  本次统计：弹窗 / 及时回归 / 累计分心          │
@@ -165,6 +166,7 @@ EXE 没有控制台，同样加 `--selftest` 运行，结果会写到同目录�
 | `privacy_process_only` | `true` | 日志是否只记进程名（隐藏窗口标题） |
 | `log_max_kb` | `512` | 单个日志超过多少 KB 自动归档 |
 | `theme` | `"warm"` | `warm` / `dark` / `mint` / `blue` |
+| `lang` | `"zh"` | `zh` / `en`（界面语言） |
 | `tags` | 4 个默认标签 | 会话标签列表（最多 30 个，每个 ≤16 字） |
 
 改坏了就删掉这个文件，程序会用默认值重建。
@@ -196,12 +198,17 @@ python -m venv .venv-build
 
 ```
 FocusGuard/
-├── focus_guard.py        主程序（单文件，约 3800 行）
-├── manual.py             内置说明书（由 tools/sync_manual.py 生成，勿手改）
+├── focus_guard.py        主程序（单文件，约 3900 行）
+├── i18n.py               中英文文案表与语言切换
+├── manual.py             内置中文说明书（由 tools/sync_manual.py 生成，勿手改）
+├── manual_en.py          内置英文说明书（同一脚本生成，勿手改）
 ├── 使用说明.html          完整说明书（16 章，带界面示意图，可打印）
+├── guide_en.html         英文说明书（由 tools/build_guide_en.py 拼接生成）
+├── docs/guide_body_en.html  英文说明书的正文源文件
 ├── README.en.md          English README
 ├── tools/
-│   └── sync_manual.py    HTML → manual.py 同步脚本
+│   ├── sync_manual.py    HTML → manual.py / manual_en.py 同步脚本
+│   └── build_guide_en.py 复用中文版样式，生成 guide_en.html
 ├── assets/
 │   ├── banner.png        顶部插画
 │   └── tomato_badge.png  番茄徽标

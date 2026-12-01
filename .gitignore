@@ -6,6 +6,7 @@ app.log
 error.log
 selftest.txt
 *.log
+focus_data_*.csv
 
 # 构建产物
 build/

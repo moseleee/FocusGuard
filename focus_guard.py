@@ -57,7 +57,38 @@ import winsound
 try:
     from manual import MANUAL_HTML, MANUAL_TITLE
 except Exception:            # 说明书模块缺失时软件照常跑，只是说明窗口为空
-    MANUAL_HTML, MANUAL_TITLE = "", "使用说明"
+    MANUAL_HTML, MANUAL_TITLE = "", tr("使用说明")
+
+try:                         # 英文说明书（由 tools/sync_manual.py 一并生成）
+    from manual_en import MANUAL_HTML_EN, MANUAL_TITLE_EN
+except Exception:
+    MANUAL_HTML_EN, MANUAL_TITLE_EN = "", "Focus Guard · Guide"
+
+try:                         # 中英文文案表；缺失时退化为纯中文，界面不受影响
+    from i18n import (TAGS as TAGS_BY_LANG, LANG_NAMES, get_lang, is_en,
+                      set_lang, theme_label, tr, weekday_label)
+except Exception:
+    TAGS_BY_LANG = {"zh": ["论文", "复习", "阅读", "尽调"],
+                    "en": ["Thesis", "Review", "Reading", "Diligence"]}
+    LANG_NAMES = {"zh": "中文", "en": "English"}
+
+    def set_lang(code):
+        return "zh"
+
+    def get_lang():
+        return "zh"
+
+    def is_en():
+        return False
+
+    def tr(zh, **kw):
+        return zh.format(**kw) if kw else zh
+
+    def theme_label(key, fallback=""):
+        return fallback or key
+
+    def weekday_label(i):
+        return "一二三四五六日"[i]
 
 # ==================== 配置区（按需修改） ====================
 
@@ -289,7 +320,7 @@ THEMES = {
     }),
 }
 THEME_ORDER = ("warm", "dark", "mint", "blue")
-DEFAULT_TAGS = ["论文", "复习", "阅读", "尽调"]
+DEFAULT_TAGS = TAGS_BY_LANG["zh"]
 
 DEFAULT_CONFIG = {
     "version": 1,
@@ -302,9 +333,10 @@ DEFAULT_CONFIG = {
     "win_h": 0,
     "stats_period": "week",  # 我的数据汇总范围：week / month / all
     "theme": "warm",                 # 外观主题：warm / dark / mint / blue
+    "lang": "zh",                    # 界面语言：zh / en（切换后整窗重建）
     "privacy_process_only": True,   # 日志只记进程名，隐藏窗口标题（律所场景默认开）
     "log_max_kb": 512,              # 单个日志超过该大小自动归档轮转（KB）
-    "tags": list(DEFAULT_TAGS),     # 会话标签（可增删改）
+    "tags": [],                     # 会话标签（空 = 按当前语言给默认值）
     "active_tag": "",               # 本次会话使用的标签
     "learned": [],   # [{"kind": "path|process|title", "value": "...", "label": "...", "added": "..."}]
 }
@@ -367,7 +399,7 @@ def sanitize_detail(text):
     if low.endswith(".exe") or (len(s) <= 40 and " " not in s
                                 and re.fullmatch(r"[A-Za-z0-9_.\-]+", s)):
         return s
-    return "[标题已隐藏]"
+    return tr("[标题已隐藏]")
 
 
 def rotate_log(path):
@@ -433,9 +465,9 @@ def beep():
 def fmt_dur(sec):
     sec = max(0, int(sec))
     if sec < 60:
-        return f"{sec} 秒"
+        return tr("%d 秒") % sec
     m, s = divmod(sec, 60)
-    return f"{m} 分 {s} 秒"
+    return tr("%d 分 %d 秒") % (m, s)
 
 
 def fmt_clock(sec):
@@ -573,7 +605,9 @@ class _ManualParser(HTMLParser):
                 if c:
                     cells.append(c)
             if cells:
-                self.blocks.append({"kind": "row", "runs": [(" ｜ ".join(cells), False)]})
+                # 英文用半角竖线：全角「｜」在英文正文里显眼又占宽
+                sep = " | " if is_en() else " ｜ "
+                self.blocks.append({"kind": "row", "runs": [(sep.join(cells), False)]})
             return
         runs = _tidy_runs(b["runs"])
         if not runs:
@@ -598,11 +632,24 @@ class _ManualParser(HTMLParser):
         self.blocks.append(item)
 
 
+def manual_html():
+    """当前语言的内置说明书 HTML：英文缺省时回退中文版。"""
+    if is_en() and MANUAL_HTML_EN:
+        return MANUAL_HTML_EN
+    return MANUAL_HTML
+
+
+def manual_title():
+    if is_en() and MANUAL_HTML_EN:
+        return MANUAL_TITLE_EN
+    return MANUAL_TITLE or tr("使用说明")
+
+
 def parse_manual():
     """解析内置 HTML 为块列表；失败时返回空列表，界面不至于打不开。"""
     try:
         p = _ManualParser()
-        p.feed(MANUAL_HTML or "")
+        p.feed(manual_html() or "")
         p.close()
         return p.blocks
     except Exception:
@@ -611,21 +658,24 @@ def parse_manual():
 
 def ensure_manual_file():
     """把内置说明书落成文件，供「用浏览器打开完整版」（含图示与表格排版）。"""
-    if not MANUAL_HTML:
+    html = manual_html()
+    if not html:
         return ""
-    target = os.path.join(APP_DIR, "使用说明.html")
+    en = is_en() and MANUAL_HTML_EN
+    name = "FocusGuard-guide.html" if en else "使用说明.html"
+    target = os.path.join(APP_DIR, name)
     try:
         if os.path.isfile(target):
             with open(target, "r", encoding="utf-8") as f:
-                if f.read() == MANUAL_HTML:
+                if f.read() == html:
                     return target
     except Exception:
         pass
-    for p in (target, os.path.join(tempfile.gettempdir(), "专注看门狗-使用说明.html")):
+    for p in (target, os.path.join(tempfile.gettempdir(), name)):
         try:
             tmp = p + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                f.write(MANUAL_HTML)
+                f.write(html)
             os.replace(tmp, p)
             return p
         except Exception:
@@ -664,9 +714,11 @@ def load_config():
                 cfg[key] = _cfg_int(cfg, key, default, lo, hi)
     except (OSError, ValueError):
         pass
-    # 新增配置项的脏值清洗：主题 / 隐私 / 轮转 / 标签，非法值一律回退，不让界面崩
+    # 新增配置项的脏值清洗：主题 / 语言 / 隐私 / 轮转 / 标签，非法值一律回退，不让界面崩
     if cfg.get("theme") not in THEMES:
         cfg["theme"] = "warm"
+    if cfg.get("lang") not in LANG_NAMES:
+        cfg["lang"] = "zh"
     cfg["privacy_process_only"] = bool(cfg.get("privacy_process_only", True))
     cfg["log_max_kb"] = _cfg_int(cfg, "log_max_kb", 512, 64, 8192)
     raw_tags = cfg.get("tags")
@@ -677,7 +729,8 @@ def load_config():
                 t = x.strip()[:16]
                 if t and t not in tags:
                     tags.append(t)
-    cfg["tags"] = tags[:30] if tags else list(DEFAULT_TAGS)
+    # 没有任何可用标签时按当前语言给默认值：英文版不该出现一屏中文标签
+    cfg["tags"] = tags[:30] if tags else list(TAGS_BY_LANG[cfg["lang"]])
     active = cfg.get("active_tag")
     cfg["active_tag"] = active if isinstance(active, str) and active in cfg["tags"] else ""
     return cfg
@@ -736,11 +789,11 @@ def fmt_hm(sec):
     """秒 -> 紧凑时长（表格 / 汇总卡用）。"""
     sec = int(max(0, sec))
     if sec < 60:
-        return "%d 秒" % sec
+        return tr("%d 秒") % sec
     m = sec // 60
     if m < 60:
-        return "%d 分" % m
-    return "%d 时 %d 分" % (m // 60, m % 60)
+        return tr("%d 分") % m
+    return tr("%d 时 %d 分") % (m // 60, m % 60)
 
 
 def hm_to_min(s):
@@ -761,7 +814,7 @@ def span_text(start, end):
         return start or ""
     em, sm = hm_to_min(end), hm_to_min(start)
     if em is not None and sm is not None and em < sm:
-        return "%s-次日%s" % (start, end)
+        return tr("%s-次日%s") % (start, end)
     return "%s-%s" % (start, end)
 
 
@@ -831,17 +884,17 @@ def build_session_record(vals, old_rec=None):
     st = str(vals.get("start", "")).strip()
     en = str(vals.get("end", "")).strip()
     if not valid_date(d):
-        return None, "日期请填 YYYY-MM-DD，例如 2026-11-27"
+        return None, tr("日期请填 YYYY-MM-DD，例如 2026-11-27")
     if not valid_hm(st) or (en and not valid_hm(en)):
-        return None, "时间请填 HH:MM，例如 09:30"
+        return None, tr("时间请填 HH:MM，例如 09:30")
     try:
         nums = [float(str(vals.get(k, "0")).strip() or "0")
                 for k in ("study_min", "watch_min", "distract_min")]
         tom = int(float(str(vals.get("tomatoes", "0")).strip() or "0"))
     except (ValueError, TypeError):
-        return None, "时长和番茄数请填数字"
+        return None, tr("时长和番茄数请填数字")
     if any(x < 0 for x in nums) or tom < 0:
-        return None, "数值不能为负数"
+        return None, tr("数值不能为负数")
     rec = {
         "id": old_rec["id"] if old_rec else new_session_id(),
         "date": d, "start": st, "end": en,
@@ -981,52 +1034,52 @@ def classify(info, cfg, focus):
 
     # 层 0：无效窗口（锁屏、切换中、桌面）→ 忽略，不计时不弹窗
     if not hwnd:
-        return "ignore", "无前台窗口（锁屏 / 切换中）"
+        return "ignore", tr("无前台窗口（锁屏 / 切换中）")
     if not title and proc in (
         "", "explorer.exe", "progman", "workerw",
         "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
     ):
-        return "ignore", "桌面 / 系统界面"
+        return "ignore", tr("桌面 / 系统界面")
 
     # 层 1：自身界面按 PID（不可伪造）；控制台需「已知进程 + 可信路径」
     if pid == SELF_PID:
-        return "exempt", "自身界面 / 启动器窗口"
+        return "exempt", tr("自身界面 / 启动器窗口")
     if proc in EXEMPT_PROCESS and trusted_path(exe):
-        return "exempt", "控制台 / 启动器窗口"
+        return "exempt", tr("控制台 / 启动器窗口")
 
     # 层 2：聚焦模式
     if focus["enabled"]:
         if not focus["hwnd"] or not user32.IsWindow(focus["hwnd"]):
-            return "focus_lost", "聚焦目标窗口已关闭"
+            return "focus_lost", tr("聚焦目标窗口已关闭")
         if hwnd == focus["hwnd"]:
-            return "study", "聚焦目标窗口"
-        return "distract", "离开了聚焦目标"
+            return "study", tr("聚焦目标窗口")
+        return "distract", tr("离开了聚焦目标")
 
     # 层 3：用户「这一刻算学习」记住的规则
     learned = [r for r in cfg.get("learned", [])
                if isinstance(r, dict) and isinstance(r.get("kind"), str)
                and isinstance(r.get("value"), str)]
     if exe and any(r["kind"] == "path" and r["value"].lower() == exe.lower() for r in learned):
-        return "study", "已记住的程序"
+        return "study", tr("已记住的程序")
     if proc and any(r["kind"] == "process" and r["value"].lower() == proc for r in learned):
-        return "study", "已记住的程序"
+        return "study", tr("已记住的程序")
     t = title.lower()
     if any(r["kind"] == "title" and r["value"].lower() in t for r in learned):
-        return "study", "已记住的标题关键词"
+        return "study", tr("已记住的标题关键词")
 
     # 层 4a：内置白名单（完整路径必须可信）
     if proc in WHITELIST_PROCESS and trusted_path(exe):
-        return "study", "学习软件白名单"
+        return "study", tr("学习软件白名单")
 
     # 层 4b：内容识别只对浏览器 / 已知文档阅读器生效，堵住「任意程序改标题」绕过
     if proc in CONTENT_PROCESS:
         strong = any(k in t for k in STRONG_LEARN_KEYWORDS)
         if strong or any(k in t for k in CONTENT_KEYWORDS) or CHAPTER_RE.search(title):
-            return "study", "看课 / 看书内容"
+            return "study", tr("看课 / 看书内容")
     if proc in BROWSER_PROCESS and any(k in t for k in FUN_KEYWORDS):
-        return "distract", "浏览器娱乐内容"
+        return "distract", tr("浏览器娱乐内容")
 
-    return "distract", "非学习窗口"
+    return "distract", tr("非学习窗口")
 
 
 # ==================== 主程序 ====================
@@ -1060,6 +1113,8 @@ class FocusGuard:
 
     def __init__(self, auto_stop=None):
         self.cfg = load_config()
+        # 语言必须先于界面构建：所有文案都经 tr() 取当前语言
+        set_lang(self.cfg.get("lang", "zh"))
         # theme 必须先于任何颜色引用（__getattr__ 从这里取色板）
         self.theme = THEMES.get(self.cfg.get("theme", "warm"), THEMES["warm"])
         configure_logging(self.cfg)
@@ -1116,7 +1171,8 @@ class FocusGuard:
         self.pomo_elapsed = 0.0
 
         self._build_ui()
-        self.trace("%s %s 启动（已暂停，点「开始专注」开始）" % (APP_NAME, APP_VERSION))
+        self.trace(tr("%s %s 启动（已暂停，点「开始专注」开始）")
+                   % (tr(APP_NAME), APP_VERSION))
 
         # 轮询链照常跑，但 _check_once 的 paused 分支不判定、不计时、不弹窗；
         # 这样「开始 / 暂停」无需重启调度链，也不会漏掉恢复后的第一帧。
@@ -1259,18 +1315,77 @@ class FocusGuard:
             pass
         self._manual_retag()
         self._sync_pause_button()
-        self.trace("已切换主题：" + THEMES[name]["label"])
+        self.trace(tr("已切换主题：") + theme_label(name, THEMES[name]["label"]))
 
     def on_theme_change(self):
         self._apply_theme(self._theme_var.get())
+
+    # ---------------- 语言 ----------------
+    def on_language_change(self, code=None):
+        code = code or self._lang_var.get()
+        # 延迟一拍再重建：当前点击的控件就是即将被销毁的那个，回调里直接销毁会报错
+        try:
+            self.root.after(10, lambda: self._apply_language(code))
+        except Exception:
+            pass
+
+    def _apply_language(self, code):
+        """切换界面语言：写配置 -> 关掉旧窗口 -> 整窗重建 -> 重算一次状态。
+
+        运行态（计时、判定、统计、标签、临时放行）全部保留，只是文案换一套。
+        """
+        code = "en" if str(code).lower().startswith("en") else "zh"
+        old = get_lang()
+        if code == old:
+            return
+        set_lang(code)
+        self.cfg["lang"] = code
+        # 用户没改过默认标签时，跟着语言一起换一套默认标签，免得中英混排
+        try:
+            if self.cfg.get("tags") == TAGS_BY_LANG.get(old):
+                self.cfg["tags"] = list(TAGS_BY_LANG[code])
+                if self.current_tag and self.current_tag not in self.cfg["tags"]:
+                    self.current_tag = ""
+                    self.cfg["active_tag"] = ""
+        except Exception:
+            pass
+        save_config(self.cfg)
+
+        # 依赖旧语言的窗口先关掉：说明窗口、我的数据、编辑框、分心弹窗
+        for attr in ("_manual_win", "_stats_win", "_dlg"):
+            w = getattr(self, attr, None)
+            if w is not None:
+                try:
+                    if w.winfo_exists():
+                        w.destroy()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+        self._dlg_open = False
+        self._close_popup()
+        self._theme_var = None
+        self._stats_tag_var = None
+        self._stats_tag_cb = None
+        self._manual_txt = None
+
+        self._build_ui(rebuild=True)
+        self._sync_pause_button()
+        self._update_quick_label()
+        self._refresh_rules()
+        self.trace(tr("已切换语言：") + LANG_NAMES.get(code, code))
+        # 立刻重算一次状态卡文案，不用等下一轮 2 秒轮询
+        try:
+            self._check_once()
+        except Exception:
+            pass
 
     def on_privacy_change(self):
         self.cfg["privacy_process_only"] = bool(self.privacy_var.get())
         configure_logging(self.cfg)
         save_config(self.cfg)
-        self.trace("日志脱敏：" + ("只记进程名（隐藏窗口标题）"
+        self.trace(tr("日志脱敏：") + (tr("只记进程名（隐藏窗口标题）")
                                   if self.cfg["privacy_process_only"]
-                                  else "记录完整标题"))
+                                  else tr("记录完整标题")))
 
     def on_log_kb_change(self):
         try:
@@ -1307,9 +1422,9 @@ class FocusGuard:
                           self.ON_PRIMARY if sel else self.NEUTRAL_FG,
                           "primary" if sel else "neutral",
                           lambda n=name: self.select_tag(n)))
-        items.append(("＋ 新建标签", self.NEUTRAL, self.NEUTRAL_FG,
+        items.append((tr("＋ 新建标签"), self.NEUTRAL, self.NEUTRAL_FG,
                       "neutral", self.add_tag_dialog))
-        items.append(("管理标签", self.NEUTRAL, self.NEUTRAL_FG,
+        items.append((tr("管理标签"), self.NEUTRAL, self.NEUTRAL_FG,
                       "neutral", self.open_tag_manager))
         per_row = 5
         line = None
@@ -1329,18 +1444,18 @@ class FocusGuard:
         self.cfg["active_tag"] = self.current_tag
         save_config(self.cfg)
         self._render_tag_chips()
-        self.trace("本次标签：" + (self.current_tag or "（无）"))
+        self.trace(tr("本次标签：") + (self.current_tag or tr("（无）")))
 
     def _add_tag(self, name):
         name = (name or "").strip()[:16]
         if not name:
-            messagebox.showwarning("新建标签", "标签名不能为空。", parent=self.root)
+            messagebox.showwarning(tr("新建标签"), tr("标签名不能为空。"), parent=self.root)
             return False
         if name in self.cfg["tags"]:
-            messagebox.showinfo("新建标签", "这个标签已经存在了。", parent=self.root)
+            messagebox.showinfo(tr("新建标签"), tr("这个标签已经存在了。"), parent=self.root)
             return False
         if len(self.cfg["tags"]) >= 30:
-            messagebox.showwarning("新建标签", "最多 30 个标签。", parent=self.root)
+            messagebox.showwarning(tr("新建标签"), tr("最多 30 个标签。"), parent=self.root)
             return False
         self.cfg["tags"].append(name)
         self.current_tag = name
@@ -1348,16 +1463,16 @@ class FocusGuard:
         save_config(self.cfg)
         self._render_tag_chips()
         self._sync_tag_combo()
-        self.trace("新建标签：" + name)
+        self.trace(tr("新建标签：") + name)
         return True
 
     def add_tag_dialog(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("新建标签")
+        dlg.title(tr("新建标签"))
         dlg.configure(bg=self.BG)
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        tk.Label(dlg, text="输入标签名（最多 16 字）：",
+        tk.Label(dlg, text=tr("输入标签名（最多 16 字）："),
                  font=("Microsoft YaHei", 10), bg=self.BG, fg=self.INK,
                  anchor="w").pack(fill="x", padx=18, pady=(16, 6))
         var = tk.StringVar()
@@ -1374,12 +1489,12 @@ class FocusGuard:
         ent.bind("<Return>", ok)
         brow = tk.Frame(dlg, bg=self.BG)
         brow.pack(fill="x", padx=18, pady=(12, 16))
-        b = tk.Button(brow, text="添加", font=("Microsoft YaHei", 10, "bold"),
+        b = tk.Button(brow, text=tr("添加"), font=("Microsoft YaHei", 10, "bold"),
                       width=10, bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
                       cursor="hand2", command=ok)
         b.pack(side="right")
         self._hover(b, "success")
-        tk.Button(brow, text="取消", font=("Microsoft YaHei", 10), width=8,
+        tk.Button(brow, text=tr("取消"), font=("Microsoft YaHei", 10), width=8,
                   bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
                   cursor="hand2", command=dlg.destroy).pack(side="right", padx=6)
         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
@@ -1391,12 +1506,12 @@ class FocusGuard:
 
     def open_tag_manager(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("管理标签")
+        dlg.title(tr("管理标签"))
         dlg.configure(bg=self.BG)
-        dlg.geometry("460x340+%d+%d" % (self.root.winfo_rootx() + 30,
+        dlg.geometry("480x360+%d+%d" % (self.root.winfo_rootx() + 30,
                                         self.root.winfo_rooty() + 60))
         dlg.transient(self.root)
-        tk.Label(dlg, text="可添加、改名、删除；删除只影响可选列表，历史记录里的标签会保留。",
+        tk.Label(dlg, text=tr("可添加、改名、删除；删除只影响可选列表，历史记录里的标签会保留。"),
                  font=("Microsoft YaHei", 9), bg=self.BG, fg=self.GRAY,
                  anchor="w", wraplength=420, justify="left").pack(
                      fill="x", padx=16, pady=(12, 6))
@@ -1424,12 +1539,12 @@ class FocusGuard:
         def delete_sel():
             sel = lb.curselection()
             if not sel or sel[0] >= len(self.cfg["tags"]):
-                messagebox.showinfo("管理标签", "请先在列表里选中要删除的标签。",
+                messagebox.showinfo(tr("管理标签"), tr("请先在列表里选中要删除的标签。"),
                                     parent=dlg)
                 return
             name = self.cfg["tags"][sel[0]]
             if not messagebox.askyesno(
-                    "删除标签", "删除标签「%s」？\n已保存记录里的这个标签不会改动。" % name,
+                    tr("删除标签"), tr("删除标签「%s」？\n已保存记录里的这个标签不会改动。") % name,
                     parent=dlg):
                 return
             self.cfg["tags"].pop(sel[0])
@@ -1449,14 +1564,14 @@ class FocusGuard:
             old = self.cfg["tags"][sel[0]]
             new = var.get().strip()[:16]
             if not new:
-                messagebox.showinfo("管理标签",
-                                    "请先在上方输入框填写新名称，再点「改名选中」。",
+                messagebox.showinfo(tr("管理标签"),
+                                    tr("请先在上方输入框填写新名称，再点「改名选中」。"),
                                     parent=dlg)
                 return
             if new == old:
                 return
             if new in self.cfg["tags"]:
-                messagebox.showinfo("管理标签", "已存在同名标签。", parent=dlg)
+                messagebox.showinfo(tr("管理标签"), tr("已存在同名标签。"), parent=dlg)
                 return
             self.cfg["tags"][sel[0]] = new
             if self.current_tag == old:
@@ -1487,14 +1602,14 @@ class FocusGuard:
         ent.bind("<Return>", lambda e: add())
         brow = tk.Frame(dlg, bg=self.BG)
         brow.pack(fill="x", padx=16, pady=(0, 12))
-        for text, cmd in (("添加", add), ("改名选中", rename_sel),
-                          ("删除选中", delete_sel)):
+        for text, cmd in ((tr("添加"), add), (tr("改名选中"), rename_sel),
+                          (tr("删除选中"), delete_sel)):
             b = tk.Button(brow, text=text, font=("Microsoft YaHei", 9),
                           bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
                           cursor="hand2", command=cmd)
             b.pack(side="left", padx=(0, 6))
             self._hover(b, "neutral")
-        tk.Button(brow, text="关闭", font=("Microsoft YaHei", 9),
+        tk.Button(brow, text=tr("关闭"), font=("Microsoft YaHei", 9),
                   bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
                   cursor="hand2", command=dlg.destroy).pack(side="right")
         refresh()
@@ -1517,7 +1632,7 @@ class FocusGuard:
         try:
             if not cb.winfo_exists():
                 return
-            vals = ["全部"] + list(self.cfg["tags"])
+            vals = [tr("全部")] + list(self.cfg["tags"])
             try:
                 for r in load_sessions():
                     tg = r.get("tag", "")
@@ -1527,7 +1642,7 @@ class FocusGuard:
                 pass
             cb.configure(values=vals)
             if var.get() not in vals:
-                var.set("全部")
+                var.set(tr("全部"))
         except Exception:
             pass
 
@@ -1538,11 +1653,11 @@ class FocusGuard:
         except (ValueError, TypeError):
             minutes = 0
         if minutes < 1 or minutes > 180:
-            messagebox.showwarning("临时放行", "请输入 1 - 180 之间的分钟数。",
+            messagebox.showwarning(tr("临时放行"), tr("请输入 1 - 180 之间的分钟数。"),
                                    parent=self.root)
             return
         if self.quick_until is not None:
-            messagebox.showinfo("临时放行", "已经在临时放行中了，可点「立即恢复」提前结束。",
+            messagebox.showinfo(tr("临时放行"), tr("已经在临时放行中了，可点「立即恢复」提前结束。"),
                                 parent=self.root)
             return
         self.quick_prev_paused = self.paused
@@ -1553,7 +1668,7 @@ class FocusGuard:
         self._freeze_distract()
         self._close_popup()
         log_event("quick_pause", "", self.quick_total)
-        self.trace("临时放行 %d 分钟，到点自动恢复（期间不判定分心）" % minutes)
+        self.trace(tr("临时放行 %d 分钟，到点自动恢复（期间不判定分心）") % minutes)
         self._sync_pause_button()
         self._update_quick_label()
 
@@ -1573,8 +1688,8 @@ class FocusGuard:
         if not self.paused:
             self._resume_streak()
         log_event("quick_pause_end", "", used)
-        self.trace("临时放行结束（%s），已%s" % (
-            fmt_dur(used), "手动恢复" if manual else "自动恢复看门"))
+        self.trace(tr("临时放行结束（%s），已%s") % (
+            fmt_dur(used), tr("手动恢复") if manual else tr("自动恢复看门")))
         try:
             winsound.MessageBeep(winsound.MB_OK)
         except Exception:
@@ -1587,11 +1702,11 @@ class FocusGuard:
             active = self.quick_until is not None
             if not active:
                 self.lbl_quick.configure(
-                    text="接电话 / 倒水时一键放行，到点自动恢复", fg=self.GRAY)
+                    text=tr("接电话 / 倒水时一键放行，到点自动恢复"), fg=self.GRAY)
             else:
                 left = max(0.0, self.quick_until - time.monotonic())
                 self.lbl_quick.configure(
-                    text="临时放行中 · 剩余 %s（不判定分心）" % fmt_clock(left),
+                    text=tr("临时放行中 · 剩余 %s（不判定分心）") % fmt_clock(left),
                     fg=self.TEAL)
             # 「立即恢复」只在放行期间可用，否则点了毫无反应，容易被当成坏了
             self.btn_quick_resume.configure(
@@ -1604,28 +1719,46 @@ class FocusGuard:
         try:
             if self.quick_until is not None:
                 self.btn_pause.configure(
-                    text="临时放行中", bg=self.NEUTRAL, fg=self.NEUTRAL_FG,
+                    text=tr("临时放行中"), bg=self.NEUTRAL, fg=self.NEUTRAL_FG,
                     state="disabled", activebackground=self.NEUTRAL_HOVER)
             elif self.paused:
                 self.btn_pause.configure(
-                    text=("继续专注" if self._started else "开始专注"),
+                    text=(tr("继续专注") if self._started else tr("开始专注")),
                     bg=self.GREEN, fg=self.ON_PRIMARY, state="normal",
                     activebackground=self.SUCCESS_HOVER)
             else:
                 self.btn_pause.configure(
-                    text="暂停看门", bg=self.CORAL, fg=self.ON_PRIMARY,
+                    text=tr("暂停看门"), bg=self.CORAL, fg=self.ON_PRIMARY,
                     state="normal", activebackground=self.PRIMARY_ACTIVE)
         except Exception:
             pass
 
     # ---------------- 界面 ----------------
-    def _build_ui(self):
-        self.root = tk.Tk()
-        self.root.title(APP_NAME)
+    def _build_ui(self, rebuild=False):
+        """建界面；rebuild=True 时只清空并重建内容，不新建 Tk 根窗口。
+
+        切换语言靠整窗重建实现（Tkinter 没法给已有控件批量换文案），
+        重建时保留窗口尺寸与全部运行态（计时、判定、统计都不受影响）。
+        """
+        if not rebuild:
+            self.root = tk.Tk()
+            self.root.report_callback_exception = self._tk_error
+        else:
+            try:
+                if self._banner_job is not None:
+                    self.banner.after_cancel(self._banner_job)
+                    self._banner_job = None
+            except Exception:
+                pass
+            for w in list(self.root.winfo_children()):
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        self.root.title(tr(APP_NAME))
         self.root.configure(bg=self.BG)
         self.root.resizable(True, True)       # 允许自由放大 / 缩小
         self.root.minsize(560, 420)           # 再小则靠滚动查看全部内容
-        self.root.report_callback_exception = self._tk_error
         self._setup_styles()
 
         # 可滚动内容区：窗口缩小时仍能滚动查看所有卡片
@@ -1679,7 +1812,7 @@ class FocusGuard:
                                   font=("Consolas", 33, "bold"),
                                   bg=self.CARD, fg=self.CORAL, anchor="w")
         self.lbl_clock.pack(anchor="w")
-        self.lbl_clock_sub = tk.Label(ringbox, text="未开始",
+        self.lbl_clock_sub = tk.Label(ringbox, text=tr("未开始"),
                                       font=("Microsoft YaHei", 9),
                                       bg=self.CARD, fg=self.GRAY, anchor="w")
         self.lbl_clock_sub.pack(anchor="w", pady=(2, 0))
@@ -1688,22 +1821,22 @@ class FocusGuard:
 
         right = tk.Frame(tc, bg=self.CARD)
         right.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=12)
-        self.lbl_ring_state = tk.Label(right, text="连续专注", font=f_small,
+        self.lbl_ring_state = tk.Label(right, text=tr("连续专注"), font=f_small,
                                        bg=self.CARD, fg=self.GRAY, anchor="w")
         self.lbl_ring_state.pack(fill="x")
-        self.lbl_streak = tk.Label(right, text="0 秒",
+        self.lbl_streak = tk.Label(right, text=tr("0 秒"),
                                    font=("Microsoft YaHei", 15, "bold"),
                                    bg=self.CARD, fg=self.INK, anchor="w")
         self.lbl_streak.pack(fill="x", pady=(0, 8))
-        self.lbl_total = tk.Label(right, text="本次累计专注  0 秒", font=f_body,
+        self.lbl_total = tk.Label(right, text=tr("本次累计专注  0 秒"), font=f_body,
                                   bg=self.CARD, fg=self.INK, anchor="w")
         self.lbl_total.pack(fill="x")
-        tk.Label(right, text="完成番茄", font=f_small, bg=self.CARD,
+        tk.Label(right, text=tr("完成番茄"), font=f_small, bg=self.CARD,
                  fg=self.GRAY, anchor="w").pack(fill="x", pady=(8, 0))
         self.tomato_c = tk.Canvas(right, width=210, height=22, bg=self.CARD,
                                   highlightthickness=0, bd=0)
         self.tomato_c.pack(fill="x")
-        self.lbl_tomato_n = tk.Label(right, text="0 个", font=f_small,
+        self.lbl_tomato_n = tk.Label(right, text=tr("0 个"), font=f_small,
                                      bg=self.CARD, fg=self.GRAY, anchor="w")
         self.lbl_tomato_n.pack(fill="x")
 
@@ -1711,13 +1844,13 @@ class FocusGuard:
         prow = tk.Frame(tc, bg=self.CARD)
         prow.pack(fill="x", padx=14, pady=(0, 2))
         self.pomo_var = tk.BooleanVar(value=self.pomo_enabled)
-        tk.Checkbutton(prow, text="番茄钟周期", variable=self.pomo_var,
+        tk.Checkbutton(prow, text=tr("番茄钟周期"), variable=self.pomo_var,
                        font=f_body, bg=self.CARD, fg=self.INK,
                        activebackground=self.CARD, selectcolor=self.CARD,
                        command=self.on_pomo_toggle).pack(side="left")
         self.lbl_pomo_hint = tk.Label(
             prow,
-            text=("到点提醒 · 休息免打扰" if self.pomo_enabled else "关闭时只计时，不打断"),
+            text=(tr("到点提醒 · 休息免打扰") if self.pomo_enabled else tr("关闭时只计时，不打断")),
             font=f_small, bg=self.CARD, fg=self.GRAY)
         self.lbl_pomo_hint.pack(side="right")
 
@@ -1725,23 +1858,23 @@ class FocusGuard:
         prow2.pack(fill="x", padx=14, pady=(0, 12))
         self.focus_min_var = tk.StringVar(value=str(self.pomo_focus_sec // 60))
         self.break_min_var = tk.StringVar(value=str(self.pomo_break_sec // 60))
-        tk.Label(prow2, text="专注", font=f_small, bg=self.CARD,
+        tk.Label(prow2, text=tr("专注"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left")
         sp1 = tk.Spinbox(prow2, from_=1, to=120, width=4, font=f_small,
                          textvariable=self.focus_min_var, command=self.on_pomo_change,
                          relief="solid", bd=1, justify="center")
         sp1.pack(side="left", padx=(4, 2))
         sp1.bind("<FocusOut>", lambda e: self.on_pomo_change())
-        tk.Label(prow2, text="分", font=f_small, bg=self.CARD,
+        tk.Label(prow2, text=tr("分"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left", padx=(0, 14))
-        tk.Label(prow2, text="休息", font=f_small, bg=self.CARD,
+        tk.Label(prow2, text=tr("休息"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left")
         sp2 = tk.Spinbox(prow2, from_=1, to=60, width=4, font=f_small,
                          textvariable=self.break_min_var, command=self.on_pomo_change,
                          relief="solid", bd=1, justify="center")
         sp2.pack(side="left", padx=(4, 2))
         sp2.bind("<FocusOut>", lambda e: self.on_pomo_change())
-        tk.Label(prow2, text="分", font=f_small, bg=self.CARD,
+        tk.Label(prow2, text=tr("分"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left")
 
         # ---- 状态卡片 ----
@@ -1750,44 +1883,44 @@ class FocusGuard:
         sc.pack(fill="x", padx=16, pady=(2, 8))
         top = tk.Frame(sc, bg=self.CARD)
         top.pack(fill="x", padx=14, pady=(10, 0))
-        self.lbl_state = tk.Label(top, text="已暂停",
+        self.lbl_state = tk.Label(top, text=tr("已暂停"),
                                   font=("Microsoft YaHei", 15, "bold"),
                                   bg=self.CARD, fg=self.GRAY, anchor="w")
         self.lbl_state.pack(side="left")
-        self.lbl_reason = tk.Label(top, text="点「开始专注」启动",
+        self.lbl_reason = tk.Label(top, text=tr("点「开始专注」启动"),
                                    font=f_small, bg=self.CARD,
                                    fg=self.GRAY, anchor="e")
         self.lbl_reason.pack(side="right")
-        self.lbl_window = tk.Label(sc, text="当前窗口：—", font=f_body,
+        self.lbl_window = tk.Label(sc, text=tr("当前窗口：—"), font=f_body,
                                    bg=self.CARD, fg=self.INK, anchor="w",
                                    wraplength=560, justify="left")
         self.lbl_window.pack(fill="x", padx=14, pady=(6, 2))
-        self.lbl_judge = tk.Label(sc, text="判定：—", font=f_small, bg=self.CARD,
+        self.lbl_judge = tk.Label(sc, text=tr("判定：—"), font=f_small, bg=self.CARD,
                                   fg=self.GRAY, anchor="w")
         self.lbl_judge.pack(fill="x", padx=14, pady=(0, 10))
 
         # ---- 控制行 ----
         row = tk.Frame(self.content, bg=self.BG)
         row.pack(fill="x", padx=16, pady=(2, 8))
-        self.btn_pause = tk.Button(row, text="开始专注", font=f_body, width=12,
+        self.btn_pause = tk.Button(row, text=tr("开始专注"), font=f_body, width=12,
                                    bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
                                    activebackground=self.SUCCESS_HOVER, cursor="hand2",
                                    command=self.toggle_pause)
         self.btn_pause.pack(side="left")
-        tk.Button(row, text="退出", font=f_body, width=8, bg=self.NEUTRAL, fg=self.INK,
+        tk.Button(row, text=tr("退出"), font=f_body, width=8, bg=self.NEUTRAL, fg=self.INK,
                   relief="flat", cursor="hand2",
                   command=self.request_quit).pack(side="left", padx=8)
-        tk.Button(row, text="我的数据", font=f_body, width=10, bg=self.TEAL,
+        tk.Button(row, text=tr("我的数据"), font=f_body, width=10, bg=self.TEAL,
                   fg=self.ON_PRIMARY, relief="flat", cursor="hand2",
                   activebackground=self.TEAL,
                   command=self.open_stats).pack(side="left", padx=(0, 8))
-        _h = tk.Button(row, text="使用说明", font=f_body, width=10,
+        _h = tk.Button(row, text=tr("使用说明"), font=f_body, width=10,
                        bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
                        activebackground=self.NEUTRAL_HOVER, cursor="hand2",
                        command=self.open_manual)
         _h.pack(side="left", padx=(0, 8))
         self._hover(_h, "neutral")
-        tk.Label(row, text=f"阈值 {self.threshold} 秒 · 每 {self.poll} 秒检测",
+        tk.Label(row, text=tr("阈值 %d 秒 · 每 %d 秒检测") % (self.threshold, self.poll),
                  font=f_small, bg=self.BG, fg=self.GRAY).pack(side="right")
 
         # ---- 临时放行（快捷暂停） ----
@@ -1796,16 +1929,16 @@ class FocusGuard:
         qc.pack(fill="x", padx=16, pady=(2, 8))
         qh = tk.Frame(qc, bg=self.CARD)
         qh.pack(fill="x", padx=14, pady=(10, 4))
-        tk.Label(qh, text="临时放行", font=f_title, bg=self.CARD,
+        tk.Label(qh, text=tr("临时放行"), font=f_title, bg=self.CARD,
                  fg=self.INK).pack(side="left")
         self.lbl_quick = tk.Label(
-            qh, text="接电话 / 倒水时一键放行，到点自动恢复",
+            qh, text=tr("接电话 / 倒水时一键放行，到点自动恢复"),
             font=f_small, bg=self.CARD, fg=self.GRAY)
         self.lbl_quick.pack(side="right")
         qrow = tk.Frame(qc, bg=self.CARD)
         qrow.pack(fill="x", padx=14, pady=(0, 4))
         for _m in (5, 10, 15, 30):
-            _b = tk.Button(qrow, text="%d 分钟" % _m, font=f_small, width=9,
+            _b = tk.Button(qrow, text=tr("%d 分钟") % _m, font=f_small, width=9,
                            bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
                            activebackground=self.NEUTRAL_HOVER, cursor="hand2",
                            command=lambda mm=_m: self.start_quick_pause(mm))
@@ -1813,23 +1946,23 @@ class FocusGuard:
             self._hover(_b, "neutral")
         crow = tk.Frame(qc, bg=self.CARD)
         crow.pack(fill="x", padx=14, pady=(2, 12))
-        tk.Label(crow, text="自定义", font=f_small, bg=self.CARD,
+        tk.Label(crow, text=tr("自定义"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left")
         self.quick_min_var = tk.StringVar(value="20")
         _e = tk.Entry(crow, textvariable=self.quick_min_var, font=f_small, width=5,
                       bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid", bd=1,
                       justify="center", insertbackground=self.INK)
         _e.pack(side="left", padx=(6, 2))
-        tk.Label(crow, text="分钟", font=f_small, bg=self.CARD,
+        tk.Label(crow, text=tr("分钟"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left", padx=(0, 8))
-        _b = tk.Button(crow, text="开始放行", font=f_small, width=10,
+        _b = tk.Button(crow, text=tr("开始放行"), font=f_small, width=10,
                        bg=self.TEAL, fg=self.ON_PRIMARY, relief="flat",
                        activebackground=self.PRIMARY_HOVER, cursor="hand2",
                        command=self.start_quick_pause_custom)
         _b.pack(side="left", padx=(0, 6))
         self._hover(_b, "teal")
         self.btn_quick_resume = tk.Button(
-            crow, text="立即恢复", font=f_small, width=10,
+            crow, text=tr("立即恢复"), font=f_small, width=10,
             bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
             activebackground=self.NEUTRAL_HOVER, cursor="hand2",
             command=lambda: self.end_quick_pause(True))
@@ -1843,9 +1976,9 @@ class FocusGuard:
         gc.pack(fill="x", padx=16, pady=(2, 8))
         gh = tk.Frame(gc, bg=self.CARD)
         gh.pack(fill="x", padx=14, pady=(10, 4))
-        tk.Label(gh, text="本次标签", font=f_title, bg=self.CARD,
+        tk.Label(gh, text=tr("本次标签"), font=f_title, bg=self.CARD,
                  fg=self.INK).pack(side="left")
-        tk.Label(gh, text="记录会带上标签，可在「我的数据」按标签查看",
+        tk.Label(gh, text=tr("记录会带上标签，可在「我的数据」按标签查看"),
                  font=f_small, bg=self.CARD, fg=self.GRAY).pack(side="right")
         self.tag_row = tk.Frame(gc, bg=self.CARD)
         self.tag_row.pack(fill="x", padx=14, pady=(0, 10))
@@ -1857,34 +1990,52 @@ class FocusGuard:
         ac.pack(fill="x", padx=16, pady=(2, 8))
         ah = tk.Frame(ac, bg=self.CARD)
         ah.pack(fill="x", padx=14, pady=(10, 6))
-        tk.Label(ah, text="外观与隐私", font=f_title, bg=self.CARD,
+        tk.Label(ah, text=tr("外观与隐私"), font=f_title, bg=self.CARD,
                  fg=self.INK).pack(side="left")
-        tk.Label(ah, text="切换即时生效 · 本地保存", font=f_small,
+        tk.Label(ah, text=tr("切换即时生效 · 本地保存"), font=f_small,
                  bg=self.CARD, fg=self.GRAY).pack(side="right")
         trow = tk.Frame(ac, bg=self.CARD)
         trow.pack(fill="x", padx=14, pady=(0, 8))
-        tk.Label(trow, text="主题", font=f_small, bg=self.CARD,
+        tk.Label(trow, text=tr("主题"), font=f_small, bg=self.CARD,
                  fg=self.GRAY, width=6, anchor="w").pack(side="left")
         self._theme_var = tk.StringVar(value=self.theme["name"])
         for _key in THEME_ORDER:
             _rb = tk.Radiobutton(
-                trow, text=THEMES[_key]["label"], variable=self._theme_var,
+                trow, text=theme_label(_key, THEMES[_key]["label"]), variable=self._theme_var,
                 value=_key, indicatoron=0, width=13, font=f_small,
                 bg=self.NEUTRAL, fg=self.NEUTRAL_FG, selectcolor=self.CORAL,
                 activebackground=self.NEUTRAL_HOVER, relief="flat", bd=0,
                 cursor="hand2", command=self.on_theme_change)
             _rb.pack(side="left", padx=(0, 6), pady=2)
             self._hover(_rb, "neutral")
+
+        # 语言：中 / 英，切换后整窗重建（Tkinter 没有运行时换文案的机制）
+        lrow = tk.Frame(ac, bg=self.CARD)
+        lrow.pack(fill="x", padx=14, pady=(0, 8))
+        tk.Label(lrow, text=tr("语言"), font=f_small, bg=self.CARD,
+                 fg=self.GRAY, width=6, anchor="w").pack(side="left")
+        self._lang_var = tk.StringVar(value=get_lang())
+        for _code in ("zh", "en"):
+            _rb = tk.Radiobutton(
+                lrow, text=LANG_NAMES.get(_code, _code), variable=self._lang_var,
+                value=_code, indicatoron=0, width=9, font=f_small,
+                bg=self.NEUTRAL, fg=self.NEUTRAL_FG, selectcolor=self.TEAL,
+                activebackground=self.NEUTRAL_HOVER, relief="flat", bd=0,
+                cursor="hand2", command=self.on_language_change)
+            _rb.pack(side="left", padx=(0, 6), pady=2)
+            self._hover(_rb, "neutral")
+        tk.Label(lrow, text="English / 中文", font=f_small, bg=self.CARD,
+                 fg=self.FAINT).pack(side="left", padx=(8, 0))
         prow = tk.Frame(ac, bg=self.CARD)
         prow.pack(fill="x", padx=14, pady=(0, 12))
         self.privacy_var = tk.BooleanVar(
             value=bool(self.cfg["privacy_process_only"]))
-        tk.Checkbutton(prow, text="日志只记进程名（隐藏窗口标题）",
+        tk.Checkbutton(prow, text=tr("日志只记进程名（隐藏窗口标题）"),
                        variable=self.privacy_var, font=f_small,
                        bg=self.CARD, fg=self.INK, activebackground=self.CARD,
                        selectcolor=self.CARD,
                        command=self.on_privacy_change).pack(side="left")
-        tk.Label(prow, text="轮转上限", font=f_small, bg=self.CARD,
+        tk.Label(prow, text=tr("轮转上限"), font=f_small, bg=self.CARD,
                  fg=self.GRAY).pack(side="left", padx=(14, 4))
         self.log_kb_var = tk.StringVar(value=str(self.cfg["log_max_kb"]))
         _sp = tk.Spinbox(prow, from_=64, to=8192, increment=64, width=6,
@@ -1893,71 +2044,81 @@ class FocusGuard:
                          bd=1, justify="center", command=self.on_log_kb_change)
         _sp.pack(side="left")
         _sp.bind("<FocusOut>", lambda e: self.on_log_kb_change())
-        tk.Label(prow, text="KB · 超限自动归档 .1/.2/.3", font=f_small,
+        tk.Label(prow, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_small,
                  bg=self.CARD, fg=self.GRAY).pack(side="left", padx=(6, 0))
 
         # ---- 模式区 ----
-        mode = tk.LabelFrame(self.content, text=" 模式 ", font=f_title, bg=self.BG,
+        mode = tk.LabelFrame(self.content, text=tr(" 模式 "), font=f_title, bg=self.BG,
                              fg=self.INK, padx=10, pady=6)
         mode.pack(fill="x", padx=16, pady=(2, 8))
         self.mode_var = tk.IntVar(value=0)
-        tk.Radiobutton(mode, text="智能判定（按软件 / 内容识别）", variable=self.mode_var,
+        tk.Radiobutton(mode, text=tr("智能判定（按软件 / 内容识别）"), variable=self.mode_var,
                        value=0, font=f_body, bg=self.BG, fg=self.INK,
                        activebackground=self.BG, selectcolor=self.BG,
                        command=self.on_mode_change).pack(anchor="w")
-        tk.Radiobutton(mode, text="聚焦模式（只认锁定的那个窗口）", variable=self.mode_var,
+        tk.Radiobutton(mode, text=tr("聚焦模式（只认锁定的那个窗口）"), variable=self.mode_var,
                        value=1, font=f_body, bg=self.BG, fg=self.INK,
                        activebackground=self.BG, selectcolor=self.BG,
                        command=self.on_mode_change).pack(anchor="w")
-        self.lbl_target = tk.Label(mode, text="聚焦目标：未锁定", font=f_small,
+        self.lbl_target = tk.Label(mode, text=tr("聚焦目标：未锁定"), font=f_small,
                                    bg=self.BG, fg=self.GRAY, anchor="w", wraplength=490)
         self.lbl_target.pack(fill="x", pady=(4, 4))
         mrow = tk.Frame(mode, bg=self.BG)
         mrow.pack(fill="x")
-        tk.Button(mrow, text="锁定刚才的窗口", font=f_small, width=16, bg=self.NEUTRAL,
+        tk.Button(mrow, text=tr("锁定刚才的窗口"), font=f_small, width=16, bg=self.NEUTRAL,
                   fg=self.INK, relief="flat", cursor="hand2",
                   command=self.lock_last).pack(side="left")
-        tk.Button(mrow, text="更换目标...", font=f_small, width=13, bg=self.NEUTRAL,
+        tk.Button(mrow, text=tr("更换目标..."), font=f_small, width=13, bg=self.NEUTRAL,
                   fg=self.INK, relief="flat", cursor="hand2",
                   command=self.open_picker).pack(side="left", padx=6)
-        tk.Button(mrow, text="清除聚焦", font=f_small, width=10, bg=self.NEUTRAL,
+        tk.Button(mrow, text=tr("清除聚焦"), font=f_small, width=10, bg=self.NEUTRAL,
                   fg=self.INK, relief="flat", cursor="hand2",
                   command=self.clear_focus).pack(side="left")
 
         # ---- 误判纠正 ----
-        learn = tk.LabelFrame(self.content, text=" 误判纠正 ", font=f_title, bg=self.BG,
+        learn = tk.LabelFrame(self.content, text=tr(" 误判纠正 "), font=f_title, bg=self.BG,
                               fg=self.INK, padx=10, pady=6)
         learn.pack(fill="x", padx=16, pady=(2, 8))
         lrow = tk.Frame(learn, bg=self.BG)
         lrow.pack(fill="x")
-        tk.Button(lrow, text="这一刻算学习", font=("Microsoft YaHei", 10, "bold"),
+        tk.Button(lrow, text=tr("这一刻算学习"), font=("Microsoft YaHei", 10, "bold"),
                   width=15, bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
                   activebackground=self.SUCCESS_HOVER, cursor="hand2",
                   command=self.open_learn_dialog).pack(side="left")
-        tk.Button(lrow, text="管理规则", font=f_small, width=10, bg=self.NEUTRAL,
+        tk.Button(lrow, text=tr("管理规则"), font=f_small, width=10, bg=self.NEUTRAL,
                   fg=self.INK, relief="flat", cursor="hand2",
                   command=self.open_rules).pack(side="left", padx=6)
         self.lbl_rules = tk.Label(lrow, text="", font=f_small, bg=self.BG, fg=self.GRAY)
         self.lbl_rules.pack(side="left", padx=8)
 
         # ---- 统计 ----
-        stat = tk.LabelFrame(self.content, text=" 本次统计 ", font=f_title, bg=self.BG,
+        stat = tk.LabelFrame(self.content, text=tr(" 本次统计 "), font=f_title, bg=self.BG,
                              fg=self.INK, padx=10, pady=5)
         stat.pack(fill="x", padx=16, pady=(2, 6))
-        self.lbl_stats = tk.Label(stat, text="弹窗 0 次 · 及时回归 0 次 · 累计分心 0 秒",
+        self.lbl_stats = tk.Label(stat, text=tr("弹窗 0 次 · 及时回归 0 次 · 累计分心 0 秒"),
                                   font=f_body, bg=self.BG, fg=self.INK, anchor="w")
         self.lbl_stats.pack(fill="x")
 
-        self.lbl_footer = tk.Label(self.content, text="日志：focus_log.csv", font=f_small,
+        self.lbl_footer = tk.Label(self.content, text=tr("日志：focus_log.csv"), font=f_small,
                                    bg=self.BG, fg=self.GRAY, anchor="w")
         self.lbl_footer.pack(fill="x", padx=18, pady=(2, 4))
 
         # 按实际内容高度定初始窗口；用户上次调整过则恢复其尺寸
         self.root.update_idletasks()
+        if rebuild:
+            # 重建时保持当前窗口尺寸，只补足内容所需的最小宽度（英文文案普遍更长）
+            cur_w = max(1, self.root.winfo_width())
+            cur_h = max(1, self.root.winfo_height())
+            need_w = self.content.winfo_reqwidth() + 8
+            self.root.geometry("%dx%d" % (max(cur_w, need_w), cur_h))
+            self._refresh_rules()
+            self._draw_timer()
+            return
         req_h = self.content.winfo_reqheight() + 24
+        req_w = self.content.winfo_reqwidth() + 8      # 内容宽度，避免按钮被右边缘裁掉
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        w, h = 620, min(req_h, max(420, sh - 40))
+        w, h = max(620, min(req_w, sw - 80)), min(req_h, max(420, sh - 40))
         cw, ch = self.cfg.get("win_w"), self.cfg.get("win_h")
         if (isinstance(cw, int) and isinstance(ch, int)
                 and 560 <= cw <= min(1600, sw)
@@ -2019,7 +2180,7 @@ class FocusGuard:
             if i < shown:
                 c.create_oval(x + 5, 3, x + 13, 9, fill=self.GREEN, outline="")
         self.lbl_tomato_n.configure(
-            text=("%d 个" % n) if n <= 8 else ("8 + %d 个" % (n - 8)))
+            text=(tr("%d 个") % n) if n <= 8 else (tr("8 + %d 个") % (n - 8)))
 
     def _draw_timer(self):
         now = time.monotonic()
@@ -2032,27 +2193,27 @@ class FocusGuard:
         if self.pomo_enabled and self.pomo_phase == "break":
             left = max(0, self.pomo_break_sec - self.pomo_elapsed)
             frac = self.pomo_elapsed / self.pomo_break_sec
-            main, sub, color = fmt_clock(left), "休息 · 剩余", self.TEAL
-            phase = "番茄钟 · 休息中"
+            main, sub, color = fmt_clock(left), tr("休息 · 剩余"), self.TEAL
+            phase = tr("番茄钟 · 休息中")
         elif self.pomo_enabled:
             left = max(0, self.pomo_focus_sec - self.pomo_elapsed)
             frac = self.pomo_elapsed / self.pomo_focus_sec
-            main, sub, color = fmt_clock(left), "专注 · 剩余", self.CORAL
-            phase = "番茄钟 · 专注中"
+            main, sub, color = fmt_clock(left), tr("专注 · 剩余"), self.CORAL
+            phase = tr("番茄钟 · 专注中")
         else:
             # 未进入专注时显示「本次看门」有效运行时长（排除暂停）
             shown = streak if has_streak else self.watch_elapsed
-            sub = "连续专注" if has_streak else "本次看门"
-            phase = "连续专注" if has_streak else "看门中"
+            sub = tr("连续专注") if has_streak else tr("本次看门")
+            phase = tr("连续专注") if has_streak else tr("看门中")
             frac = (shown % span) / span
             main, color = fmt_clock(shown), self.CORAL
         if self.paused:
             # 暂停时一切冻结：数字停住、环变灰、明确标注状态
-            color, sub, phase = self.GRAY, "已暂停", "已暂停（计时已冻结）"
+            color, sub, phase = self.GRAY, tr("已暂停"), tr("已暂停（计时已冻结）")
         self._draw_ring(frac, color, main, sub)
         self.lbl_ring_state.configure(text=phase)
         self.lbl_streak.configure(text=fmt_dur(streak))
-        self.lbl_total.configure(text="本次累计专注  %s" % fmt_dur(self.study_total))
+        self.lbl_total.configure(text=tr("本次累计专注  %s") % fmt_dur(self.study_total))
         self._draw_tomatoes(self.stat_tomatoes)
 
     # ---------------- 1 秒 UI 计时 / 自适应 ----------------
@@ -2136,13 +2297,26 @@ class FocusGuard:
                                    image=self.banner_img)
             except Exception:
                 pass
-        c.create_text(22, 28, text="专注看门狗",
+        c.create_text(22, 28, text=tr("专注看门狗"),
                       font=("Microsoft YaHei", 17, "bold"),
                       fill=self.BANNER_INK, anchor="w")
-        c.create_text(22, 54, text="FOCUS GUARD  ·  专注计时",
+        c.create_text(22, 54, text=tr("FOCUS GUARD  ·  专注计时"),
                       font=("Microsoft YaHei", 9), fill=self.BANNER_SUB, anchor="w")
-        c.create_text(w - 22, 30, text="纯本地 · 不截屏 · 不联网",
+        c.create_text(w - 22, 30, text=tr("纯本地 · 不截屏 · 不联网"),
                       font=("Microsoft YaHei", 9), fill=self.BANNER_SUB, anchor="e")
+
+        # 右上角的语言开关：中文界面显示 EN，英文界面显示「中文」，
+        # 给看不懂当前语言的人一条明确的出路（不用先找到设置区）。
+        other = "EN" if not is_en() else "中文"
+        tag = "lang_toggle"
+        c.create_text(w - 22, 54, text=other, anchor="e", tags=(tag,),
+                      font=("Microsoft YaHei", 9, "underline"),
+                      fill=self.BANNER_SUB, activefill=self.BANNER_INK)
+        try:
+            c.tag_bind(tag, "<Button-1>",
+                       lambda e: self.on_language_change("en" if not is_en() else "zh"))
+        except Exception:
+            pass
 
     def _on_banner_resize(self, event):
         """拖动窗口时防抖重绘横幅，并让长文本随宽度换行。"""
@@ -2176,8 +2350,8 @@ class FocusGuard:
         self.pomo_phase = "focus"
         self.pomo_elapsed = 0.0
         self.lbl_pomo_hint.configure(
-            text="到点提醒 · 休息免打扰" if self.pomo_enabled else "关闭时只计时，不打断")
-        self.trace("番茄钟周期：" + ("开启" if self.pomo_enabled else "关闭"))
+            text=tr("到点提醒 · 休息免打扰") if self.pomo_enabled else tr("关闭时只计时，不打断"))
+        self.trace(tr("番茄钟周期：") + (tr("开启") if self.pomo_enabled else tr("停用")))
         self._draw_timer()
 
     def on_pomo_change(self):
@@ -2214,17 +2388,22 @@ class FocusGuard:
             win.attributes("-topmost", True)
             win.configure(bg=t["card"])
             win.resizable(False, False)
-            win.geometry("360x176+%d+%d" % (
-                win.winfo_screenwidth() // 2 - 180,
-                win.winfo_screenheight() // 2 - 88))
             tk.Label(win, text=title, font=("Microsoft YaHei", 14, "bold"),
                      bg=t["card"], fg=t["primary"]).pack(pady=(22, 6))
             tk.Label(win, text=msg, font=("Microsoft YaHei", 10),
-                     bg=t["card"], fg=t["ink"]).pack(padx=24, pady=(0, 12))
-            tk.Button(win, text="知道了", font=("Microsoft YaHei", 9),
+                     bg=t["card"], fg=t["ink"], wraplength=300,
+                     justify="center").pack(padx=24, pady=(0, 12))
+            tk.Button(win, text=tr("知道了"), font=("Microsoft YaHei", 9),
                       bg=t["primary"], fg=t["on_primary"], relief="flat",
                       padx=18, pady=5, cursor="hand2",
                       command=win.destroy).pack(pady=(0, 18))
+            # 文案长度随语言变，窗口按实际内容撑开（英文常比中文多一行）
+            win.update_idletasks()
+            w = max(360, win.winfo_reqwidth())
+            h = max(176, win.winfo_reqheight())
+            win.geometry("%dx%d+%d+%d" % (
+                w, h, win.winfo_screenwidth() // 2 - w // 2,
+                win.winfo_screenheight() // 2 - h // 2))
 
             def auto_close():
                 try:
@@ -2242,18 +2421,18 @@ class FocusGuard:
         self.pomo_phase = "break"
         self.pomo_elapsed = 0.0
         log_event("pomo_break_start", "", self.pomo_focus_sec)
-        self.trace("完成 1 个番茄，进入 %d 分钟休息" % (self.pomo_break_sec // 60))
+        self.trace(tr("完成 1 个番茄，进入 %d 分钟休息") % (self.pomo_break_sec // 60))
         beep()
-        self._pomo_notice("专注完成", "完成 1 个番茄。\n休息 %d 分钟，期间不判定分心。"
+        self._pomo_notice(tr("专注完成"), tr("完成 1 个番茄。\n休息 %d 分钟，期间不判定分心。")
                           % (self.pomo_break_sec // 60))
 
     def _pomo_finish_break(self):
         self.pomo_phase = "focus"
         self.pomo_elapsed = 0.0
         log_event("pomo_focus_start", "", 0)
-        self.trace("休息结束，开始下一个番茄")
+        self.trace(tr("休息结束，开始下一个番茄"))
         beep()
-        self._pomo_notice("休息结束", "开始下一个专注时段吧。")
+        self._pomo_notice(tr("休息结束"), tr("开始下一个专注时段吧。"))
 
     def _tk_error(self, exc, val, tb):
         append_file(ERROR_LOG, "\n[%s] Tk callback error\n%s" % (
@@ -2269,8 +2448,8 @@ class FocusGuard:
         """底部状态统一由计时链刷新，避免 trace 与计时互相覆盖。"""
         try:
             self.lbl_footer.configure(
-                text="%s   ·   已运行 %s" % (
-                    getattr(self, "_last_trace", "") or "日志：focus_log.csv",
+                text=tr("%s   ·   已运行 %s") % (
+                    getattr(self, "_last_trace", "") or tr("日志：focus_log.csv"),
                     fmt_clock(self.watch_elapsed)))
         except Exception:
             pass
@@ -2312,7 +2491,7 @@ class FocusGuard:
         d = self._distract_elapsed()
         if d > 0:
             if corrected:
-                self.trace("本轮已改判为学习（%s 不计入分心）" % fmt_dur(d))
+                self.trace(tr("本轮已改判为学习（%s 不计入分心）") % fmt_dur(d))
             elif as_study and d < self.threshold and self.popup is None:
                 self.stat_silent += 1
                 log_event("silent_return", self.distract_app, d)
@@ -2331,7 +2510,7 @@ class FocusGuard:
             append_file(ERROR_LOG, "\n[%s] check error\n%s" % (
                 datetime.datetime.now(), traceback.format_exc()))
             try:
-                self.trace("检测异常已恢复（详见 error.log）")
+                self.trace(tr("检测异常已恢复（详见 error.log）"))
             except Exception:
                 pass
         finally:
@@ -2360,8 +2539,8 @@ class FocusGuard:
             if root_hwnd is not None and info["hwnd"] == root_hwnd:
                 self._end_distract(as_study=False)
                 self._close_popup()
-                self._set_state("专注中", "已回到看门狗界面，本轮分心结束",
-                                self.GREEN, info, "已回到学习")
+                self._set_state(tr("专注中"), tr("已回到看门狗界面，本轮分心结束"),
+                                self.GREEN, info, tr("已回到学习"))
             return
 
         if state in ("study", "distract") and info.get("title"):
@@ -2386,34 +2565,34 @@ class FocusGuard:
             self._freeze_distract()
             self._freeze_streak(now)
             left = max(0, self.pomo_break_sec - self.pomo_elapsed)
-            self._set_state("休息中",
-                            "番茄钟休息中 · 剩余 %s，不判定分心" % fmt_clock(left),
-                            self.TEAL, info, "休息中（免打扰）")
+            self._set_state(tr("休息中"),
+                            tr("番茄钟休息中 · 剩余 %s，不判定分心") % fmt_clock(left),
+                            self.TEAL, info, tr("休息中（免打扰）"))
         elif self.paused:
             self._freeze_distract()
             self._freeze_streak(now)
             if self.quick_until is not None:
                 left = max(0.0, self.quick_until - now)
                 self._set_state(
-                    "已放行", "临时放行中 · 剩余 %s，到点自动恢复" % fmt_clock(left),
-                    self.TEAL, info, "临时放行（免打扰）")
+                    tr("已放行"), tr("临时放行中 · 剩余 %s，到点自动恢复") % fmt_clock(left),
+                    self.TEAL, info, tr("临时放行（免打扰）"))
             else:
-                hint = ("点「继续专注」恢复，当前不判定分心、不计时" if self._started
-                        else "点「开始专注」启动，当前不判定分心、不计时")
-                self._set_state("已暂停", hint, self.GRAY, info, "已暂停")
+                hint = (tr("点「继续专注」恢复，当前不判定分心、不计时") if self._started
+                        else tr("点「开始专注」启动，当前不判定分心、不计时"))
+                self._set_state(tr("已暂停"), hint, self.GRAY, info, tr("已暂停"))
         elif state == "exempt":
             self._freeze_distract()
             self._freeze_streak(now)
-            self._set_state("专注中", "自身界面，已自动豁免（不会对自己弹窗）",
+            self._set_state(tr("专注中"), tr("自身界面，已自动豁免（不会对自己弹窗）"),
                             self.GREEN, info, reason)
         elif state == "ignore":
             self._freeze_distract()
             self._freeze_streak(now)
-            self._set_state("待机", reason, self.GRAY, info, reason)
+            self._set_state(tr("待机"), reason, self.GRAY, info, reason)
         elif state == "focus_lost":
             self._freeze_distract()
             self._freeze_streak(now)
-            self._set_state("目标已丢失", "聚焦窗口已关闭，看门已暂停，请重新锁定目标",
+            self._set_state(tr("目标已丢失"), tr("聚焦窗口已关闭，看门已暂停，请重新锁定目标"),
                             self.ORANGE, info, reason)
         elif state == "study":
             if self.distract_start is not None or self.distract_accum > 0:
@@ -2424,7 +2603,7 @@ class FocusGuard:
             if self.study_since is None:
                 self.study_since = now
                 self.streak_tomato_mark = 0
-            self._set_state("专注中", reason, self.GREEN, info, reason)
+            self._set_state(tr("专注中"), reason, self.GREEN, info, reason)
         else:  # distract
             self.streak_frozen = None       # 真正分心：连续专注打断
             if self.study_since is not None:
@@ -2432,13 +2611,13 @@ class FocusGuard:
                 self.streak_tomato_mark = 0
             if self.distract_start is None:
                 self.distract_start = now
-                self.distract_app = (info["proc"] or "未知程序"
+                self.distract_app = (info["proc"] or tr("未知程序")
                                      if LOG_SETTINGS["process_only"]
-                                     else info["proc"] or info["title"] or "未知程序")
+                                     else info["proc"] or info["title"] or tr("未知程序"))
                 self.distract_info = info
-                self.trace("离开学习 -> %s" % self.safe(self.distract_app[:60]))
+                self.trace(tr("离开学习 -> %s") % self.safe(self.distract_app[:60]))
             d = self._distract_elapsed()
-            self._set_state("分心中", "%s · 已 %s" % (reason, fmt_dur(d)),
+            self._set_state(tr("分心中"), tr("%s · 已 %s") % (reason, fmt_dur(d)),
                             self.RED, info, reason)
             if self.popup is None and d >= self.threshold:
                 self.show_popup(d)
@@ -2451,12 +2630,12 @@ class FocusGuard:
             t = ext["title"]
             if len(t) > 62:
                 t = t[:62] + "…"
-            self.lbl_window.configure(text="当前窗口：%s  [%s]" % (t, ext.get("proc") or "?"))
+            self.lbl_window.configure(text=tr("当前窗口：%s  [%s]") % (t, ext.get("proc") or "?"))
         else:
-            self.lbl_window.configure(text="当前窗口：—")
-        self.lbl_judge.configure(text="判定：%s" % judge_reason)
+            self.lbl_window.configure(text=tr("当前窗口：—"))
+        self.lbl_judge.configure(text=tr("判定：%s") % judge_reason)
         self.lbl_stats.configure(
-            text="弹窗 %d 次 · 及时回归 %d 次 · 累计分心 %s · 运行 %s" % (
+            text=tr("弹窗 %d 次 · 及时回归 %d 次 · 累计分心 %s · 运行 %s") % (
                 self.stat_popups, self.stat_silent,
                 fmt_dur(self.stat_distracted_sec),
                 fmt_dur(self.watch_elapsed)))
@@ -2467,12 +2646,12 @@ class FocusGuard:
     def show_popup(self, dur):
         self.stat_popups += 1
         log_event("popup", self.distract_app, dur)
-        self.trace("分心 %s，弹窗拉回" % fmt_dur(dur))
+        self.trace(tr("分心 %s，弹窗拉回") % fmt_dur(dur))
         beep()
 
         t = self.theme
         win = tk.Toplevel(self.root)
-        win.title("分心提醒")
+        win.title(tr("分心提醒"))
         win.attributes("-topmost", True)
         win.configure(bg=t["popup_bg"])
         if self.badge_img:
@@ -2487,15 +2666,15 @@ class FocusGuard:
         big = tkfont.Font(family="Microsoft YaHei", size=21, weight="bold")
         mid = tkfont.Font(family="Microsoft YaHei", size=11)
 
-        tk.Label(win, text="该回到学习了", font=big, bg=t["popup_bg"],
+        tk.Label(win, text=tr("该回到学习了"), font=big, bg=t["popup_bg"],
                  fg=t["popup_fg"], anchor="w").pack(
                      fill="x", padx=28, pady=(26, 2))
         dur_label = tk.Label(
-            win, text="已分心 %s" % fmt_dur(dur),
+            win, text=tr("已分心 %s") % fmt_dur(dur),
             font=("Microsoft YaHei", 14, "bold"),
             bg=t["popup_bg"], fg=t["popup_sub"], anchor="w")
         dur_label.pack(fill="x", padx=28)
-        tk.Label(win, text="当前在用：%s" % self.safe(self.distract_app)[:40],
+        tk.Label(win, text=tr("当前在用：%s") % self.safe(self.distract_app)[:40],
                  font=("Microsoft YaHei", 10), bg=t["popup_bg"],
                  fg=t["popup_fg"], anchor="w").pack(
                      fill="x", padx=28, pady=(12, 14))
@@ -2511,7 +2690,7 @@ class FocusGuard:
             if total > 0:
                 log_event("corrected" if corrected else "return",
                           self.distract_app, total)
-                self.trace("回到学习（本轮分心共 %s）" % fmt_dur(total))
+                self.trace(tr("回到学习（本轮分心共 %s）") % fmt_dur(total))
             self._end_distract(as_study=False, corrected=corrected)
             self.popup = None
             try:
@@ -2526,16 +2705,16 @@ class FocusGuard:
                 self._add_rule("path" if info.get("exe") else "process",
                                val, self.safe(
                                    (info.get("title") or self.distract_app)[:40]))
-                self.trace("已记住学习规则：%s" % self.safe(val[-50:]))
+                self.trace(tr("已记住学习规则：%s") % self.safe(val[-50:]))
             back(corrected=True)
 
         brow = tk.Frame(win, bg=t["popup_bg"])
         brow.pack(fill="x", padx=28, pady=(16, 22))
-        tk.Button(brow, text="继续学习", font=mid, bg=t["popup_btn_bg"],
+        tk.Button(brow, text=tr("继续学习"), font=mid, bg=t["popup_btn_bg"],
                   fg=t["popup_btn_fg"], activebackground=t["popup_sub"],
                   relief="flat", padx=22, pady=8, cursor="hand2",
                   command=back).pack(side="left")
-        tk.Button(brow, text="这是在学，记住它", font=mid,
+        tk.Button(brow, text=tr("这是在学，记住它"), font=mid,
                   bg=t["popup_alt_bg"], fg=t["popup_alt_fg"],
                   activebackground=t["popup_sub"], relief="flat",
                   padx=16, pady=8, cursor="hand2",
@@ -2548,7 +2727,7 @@ class FocusGuard:
         def tick():
             try:
                 if win.winfo_exists() and closed[0] is False:
-                    dur_label.configure(text="已分心 %s" % fmt_dur(self._distract_elapsed()))
+                    dur_label.configure(text=tr("已分心 %s") % fmt_dur(self._distract_elapsed()))
                     win.after(1000, tick)
             except Exception:
                 pass
@@ -2576,40 +2755,40 @@ class FocusGuard:
                 self.open_picker()
             else:
                 self.focus["enabled"] = True
-                self.trace("切换到聚焦模式")
+                self.trace(tr("切换到聚焦模式"))
         else:
             self.focus["enabled"] = False
-            self.trace("切换到智能判定模式")
+            self.trace(tr("切换到智能判定模式"))
 
     def _set_focus(self, hwnd, title, proc):
         self.focus = {"enabled": True, "hwnd": hwnd, "title": title, "proc": proc}
         self.mode_var.set(1)
-        self.lbl_target.configure(text="聚焦目标：%s  [%s]" % (title[:52], proc or "?"),
+        self.lbl_target.configure(text=tr("聚焦目标：%s  [%s]") % (title[:52], proc or "?"),
                                   fg=self.INK)
-        self.trace("已锁定聚焦目标：%s" % self.safe(title[:50]))
+        self.trace(tr("已锁定聚焦目标：%s") % self.safe(title[:50]))
 
     def lock_last(self):
         info = self.last_external
         if not info or not info.get("hwnd"):
-            messagebox.showinfo("锁定目标", "还没有检测到外部窗口。\n请先在要锁定的窗口停留几秒，再点这个按钮。")
+            messagebox.showinfo(tr("锁定目标"), tr("还没有检测到外部窗口。\n请先在要锁定的窗口停留几秒，再点这个按钮。"))
             return
         self._set_focus(info["hwnd"], info["title"], info["proc"])
 
     def clear_focus(self):
         self.focus = {"enabled": False, "hwnd": None, "title": "", "proc": ""}
         self.mode_var.set(0)
-        self.lbl_target.configure(text="聚焦目标：未锁定", fg=self.GRAY)
-        self.trace("已清除聚焦")
+        self.lbl_target.configure(text=tr("聚焦目标：未锁定"), fg=self.GRAY)
+        self.trace(tr("已清除聚焦"))
 
     def open_picker(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("选择要聚焦的窗口")
+        dlg.title(tr("选择要聚焦的窗口"))
         dlg.configure(bg=self.BG)
         dlg.geometry("620x380+%d+%d" % (
             self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 40))
         dlg.transient(self.root)
         dlg.grab_set()
-        tk.Label(dlg, text="双击某一行，或选中后点「锁定选中」：",
+        tk.Label(dlg, text=tr("双击某一行，或选中后点「锁定选中」："),
                  font=("Microsoft YaHei", 10), bg=self.BG, fg=self.INK,
                  anchor="w").pack(fill="x", padx=14, pady=(12, 6))
         frame = tk.Frame(dlg, bg=self.BG)
@@ -2632,12 +2811,12 @@ class FocusGuard:
                 lb.insert("end", "%s   |   %s" % (show, proc or "?"))
                 items.append((hwnd, title, proc))
             if not items:
-                lb.insert("end", "（没有找到可见窗口）")
+                lb.insert("end", tr("（没有找到可见窗口）"))
 
         def do_lock():
             sel = lb.curselection()
             if not sel or sel[0] >= len(items):
-                messagebox.showinfo("选择窗口", "请先选中一行。", parent=dlg)
+                messagebox.showinfo(tr("选择窗口"), tr("请先选中一行。"), parent=dlg)
                 return
             hwnd, title, proc = items[sel[0]]
             self._set_focus(hwnd, title, proc)
@@ -2646,11 +2825,11 @@ class FocusGuard:
         lb.bind("<Double-Button-1>", lambda e: do_lock())
         brow = tk.Frame(dlg, bg=self.BG)
         brow.pack(fill="x", padx=14, pady=10)
-        tk.Button(brow, text="刷新列表", font=("Microsoft YaHei", 9), width=10,
+        tk.Button(brow, text=tr("刷新列表"), font=("Microsoft YaHei", 9), width=10,
                   command=refresh).pack(side="left")
-        tk.Button(brow, text="锁定选中", font=("Microsoft YaHei", 9, "bold"), width=12,
+        tk.Button(brow, text=tr("锁定选中"), font=("Microsoft YaHei", 9, "bold"), width=12,
                   bg=self.BLUE, fg=self.ON_PRIMARY, relief="flat", command=do_lock).pack(side="right")
-        tk.Button(brow, text="取消", font=("Microsoft YaHei", 9), width=8,
+        tk.Button(brow, text=tr("取消"), font=("Microsoft YaHei", 9), width=8,
                   command=dlg.destroy).pack(side="right", padx=8)
         refresh()
 
@@ -2673,19 +2852,19 @@ class FocusGuard:
 
     def _refresh_rules(self):
         n = len(self.cfg.get("learned", []))
-        self.lbl_rules.configure(text="已记住 %d 条规则" % n)
+        self.lbl_rules.configure(text=tr("已记住 %d 条规则") % n)
 
     def open_learn_dialog(self, info=None):
         target = info or self.last_external
         if not target or not target.get("hwnd"):
-            messagebox.showinfo("这一刻算学习", "还没有检测到外部窗口。\n请先在要放行的窗口停留几秒，再点这个按钮。")
+            messagebox.showinfo(tr("这一刻算学习"), tr("还没有检测到外部窗口。\n请先在要放行的窗口停留几秒，再点这个按钮。"))
             return
         title = target.get("title") or ""
         proc = target.get("proc") or ""
         exe = target.get("exe") or ""
 
         dlg = tk.Toplevel(self.root)
-        dlg.title("这一刻算学习")
+        dlg.title(tr("这一刻算学习"))
         dlg.configure(bg=self.BG)
         dlg.geometry("520x340+%d+%d" % (
             self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 60))
@@ -2694,28 +2873,28 @@ class FocusGuard:
         f_body = ("Microsoft YaHei", 10)
         f_small = ("Microsoft YaHei", 9)
 
-        tk.Label(dlg, text="把刚才那个窗口记成「学习」，下次自动放行：",
+        tk.Label(dlg, text=tr("把刚才那个窗口记成「学习」，下次自动放行："),
                  font=("Microsoft YaHei", 11, "bold"), bg=self.BG, fg=self.INK,
                  anchor="w").pack(fill="x", padx=16, pady=(14, 8))
         box = tk.Frame(dlg, bg=self.INPUT_BG, highlightbackground=self.BORDER, highlightthickness=1)
         box.pack(fill="x", padx=16)
-        tk.Label(box, text="标题：" + (title[:64] or "—"), font=f_small, bg=self.INPUT_BG,
+        tk.Label(box, text=tr("标题：") + (title[:64] or "—"), font=f_small, bg=self.INPUT_BG,
                  fg=self.INK, anchor="w", wraplength=470, justify="left").pack(fill="x", padx=10, pady=(8, 2))
-        tk.Label(box, text="程序：" + (proc or "?") + ("   " + exe[-52:] if exe else ""),
+        tk.Label(box, text=tr("程序：") + (proc or "?") + ("   " + exe[-52:] if exe else ""),
                  font=f_small, bg=self.INPUT_BG, fg=self.GRAY, anchor="w",
                  wraplength=470, justify="left").pack(fill="x", padx=10, pady=(0, 8))
 
         kind = tk.StringVar(value="path" if exe else "process")
-        tk.Radiobutton(dlg, text="按这个程序放行（推荐，最稳）", variable=kind,
+        tk.Radiobutton(dlg, text=tr("按这个程序放行（推荐，最稳）"), variable=kind,
                        value="path" if exe else "process", font=f_body, bg=self.BG,
                        fg=self.INK, activebackground=self.BG).pack(anchor="w", padx=18, pady=(10, 0))
-        tk.Radiobutton(dlg, text="按标题关键词放行（可改下面的词）", variable=kind,
+        tk.Radiobutton(dlg, text=tr("按标题关键词放行（可改下面的词）"), variable=kind,
                        value="title", font=f_body, bg=self.BG, fg=self.INK,
                        activebackground=self.BG).pack(anchor="w", padx=18)
         ent = tk.Entry(dlg, font=f_body, width=40)
         ent.insert(0, guess_keyword(title))
         ent.pack(anchor="w", padx=38, pady=(2, 4))
-        tk.Radiobutton(dlg, text="只放行这一次，不记规则", variable=kind,
+        tk.Radiobutton(dlg, text=tr("只放行这一次，不记规则"), variable=kind,
                        value="once", font=f_body, bg=self.BG, fg=self.INK,
                        activebackground=self.BG).pack(anchor="w", padx=18)
 
@@ -2736,9 +2915,9 @@ class FocusGuard:
 
         brow = tk.Frame(dlg, bg=self.BG)
         brow.pack(fill="x", padx=16, pady=(10, 12))
-        tk.Button(brow, text="确定", font=("Microsoft YaHei", 10, "bold"), width=12,
+        tk.Button(brow, text=tr("确定"), font=("Microsoft YaHei", 10, "bold"), width=12,
                   bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat", command=confirm).pack(side="right")
-        tk.Button(brow, text="取消", font=f_body, width=8,
+        tk.Button(brow, text=tr("取消"), font=f_body, width=8,
                   command=dlg.destroy).pack(side="right", padx=8)
 
     def _correct_once(self):
@@ -2747,11 +2926,11 @@ class FocusGuard:
         self._close_popup()
         self.streak_frozen = None
         self.study_since = time.monotonic()
-        self.trace("误判已纠正，本轮按学习处理（不计入分心）")
+        self.trace(tr("误判已纠正，本轮按学习处理（不计入分心）"))
 
     def open_rules(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("管理已记住的规则")
+        dlg.title(tr("管理已记住的规则"))
         dlg.configure(bg=self.BG)
         dlg.geometry("560x330+%d+%d" % (
             self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 60))
@@ -2768,13 +2947,13 @@ class FocusGuard:
 
         def refresh():
             lb.delete(0, "end")
-            kinds = {"path": "程序路径", "process": "程序名", "title": "标题关键词"}
+            kinds = {"path": tr("程序路径"), "process": tr("程序名"), "title": tr("标题关键词")}
             for r in self.cfg.get("learned", []):
                 lb.insert("end", "[%s] %s    (%s)" % (
                     kinds.get(r.get("kind"), "?"), r.get("value", "")[:60],
                     r.get("label", "")[:22]))
             if not self.cfg.get("learned"):
-                lb.insert("end", "（暂无规则，点主界面的「这一刻算学习」添加）")
+                lb.insert("end", tr("（暂无规则，点主界面的「这一刻算学习」添加）"))
 
         def delete_sel():
             sel = lb.curselection()
@@ -2789,9 +2968,9 @@ class FocusGuard:
 
         brow = tk.Frame(dlg, bg=self.BG)
         brow.pack(fill="x", padx=14, pady=(0, 12))
-        tk.Button(brow, text="删除选中", font=("Microsoft YaHei", 9), width=11,
+        tk.Button(brow, text=tr("删除选中"), font=("Microsoft YaHei", 9), width=11,
                   command=delete_sel).pack(side="left")
-        tk.Button(brow, text="关闭", font=("Microsoft YaHei", 9), width=8,
+        tk.Button(brow, text=tr("关闭"), font=("Microsoft YaHei", 9), width=8,
                   command=dlg.destroy).pack(side="right")
         refresh()
 
@@ -2868,7 +3047,7 @@ class FocusGuard:
         """浏览器完整版：带图示、表格排版与打印样式。"""
         p = ensure_manual_file()
         if not p:
-            messagebox.showinfo("使用说明", "内置说明书不可用。",
+            messagebox.showinfo(tr("使用说明"), tr("内置说明书不可用。"),
                                 parent=parent or self.root)
             return
         try:
@@ -2878,9 +3057,9 @@ class FocusGuard:
             uri = "file:///" + p.replace("\\", "/")
         try:
             webbrowser.open(uri)
-            self.trace("已用浏览器打开完整版说明书")
+            self.trace(tr("已用浏览器打开完整版说明书"))
         except Exception as e:
-            messagebox.showinfo("使用说明", "打开浏览器失败：%s" % e,
+            messagebox.showinfo(tr("使用说明"), tr("打开浏览器失败：%s") % e,
                                 parent=parent or self.root)
 
     def open_manual(self):
@@ -2898,7 +3077,7 @@ class FocusGuard:
         blocks = parse_manual()
         win = tk.Toplevel(self.root)
         self._manual_win = win
-        win.title(MANUAL_TITLE)
+        win.title(manual_title())
         win.configure(bg=self.BG)
         win.geometry("1020x720")
         win.minsize(720, 440)
@@ -2912,17 +3091,17 @@ class FocusGuard:
 
         top = tk.Frame(win, bg=self.BG)
         top.pack(fill="x", padx=16, pady=(12, 8))
-        tk.Label(top, text="使用说明", font=("Microsoft YaHei", 15, "bold"),
+        tk.Label(top, text=tr("使用说明"), font=("Microsoft YaHei", 15, "bold"),
                  bg=self.BG, fg=self.INK).pack(side="left")
-        tk.Label(top, text="%d 章 · 点左侧章节跳转" % len(chapters),
+        tk.Label(top, text=tr("%d 章 · 点左侧章节跳转") % len(chapters),
                  font=f_small, bg=self.BG, fg=self.GRAY).pack(side="left", padx=(10, 0))
-        _b = tk.Button(top, text="浏览器完整版", font=f_small, width=13,
+        _b = tk.Button(top, text=tr("浏览器完整版"), font=f_small, width=13,
                        bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
                        activebackground=self.NEUTRAL_HOVER, cursor="hand2",
                        command=lambda: self._open_manual_browser(win))
         _b.pack(side="right")
         self._hover(_b, "neutral")
-        _c = tk.Button(top, text="关闭", font=f_small, width=6, bg=self.NEUTRAL,
+        _c = tk.Button(top, text=tr("关闭"), font=f_small, width=6, bg=self.NEUTRAL,
                        fg=self.NEUTRAL_FG, relief="flat",
                        activebackground=self.NEUTRAL_HOVER, cursor="hand2",
                        command=win.destroy)
@@ -3029,7 +3208,7 @@ class FocusGuard:
         self._stats_win = win
         self._dlg_open = False      # 旧窗口的编辑框可能已随窗口销毁，锁必须复位
         self._dlg = None
-        win.title("我的数据 · 专注记录")
+        win.title(tr("我的数据 · 专注记录"))
         win.configure(bg=self.BG)
         win.geometry("980x680")
         win.minsize(780, 500)
@@ -3044,13 +3223,13 @@ class FocusGuard:
 
         toolbar = tk.Frame(win, bg=self.BG)
         toolbar.pack(fill="x", padx=16, pady=(12, 0))
-        tk.Label(toolbar, text="统计范围", font=("Microsoft YaHei", 9, "bold"),
+        tk.Label(toolbar, text=tr("统计范围"), font=("Microsoft YaHei", 9, "bold"),
                  bg=self.BG, fg=self.INK).pack(side="left", padx=(0, 8))
         saved = self.cfg.get("stats_period", "week")
         if saved not in ("week", "month", "all"):
             saved = "week"
         self._stats_period_var = tk.StringVar(value=saved)
-        for txt, val in (("本周", "week"), ("本月", "month"), ("全部", "all")):
+        for txt, val in ((tr("本周"), "week"), (tr("本月"), "month"), (tr("全部"), "all")):
             tk.Radiobutton(toolbar, text=txt, variable=self._stats_period_var,
                            value=val, indicatoron=0, width=6,
                            font=("Microsoft YaHei", 9), bg=self.NEUTRAL,
@@ -3060,12 +3239,12 @@ class FocusGuard:
                            cursor="hand2",
                            command=self._stats_on_period_change
                            ).pack(side="left", padx=(0, 6))
-        tk.Label(toolbar, text="标签", font=("Microsoft YaHei", 9, "bold"),
+        tk.Label(toolbar, text=tr("标签"), font=("Microsoft YaHei", 9, "bold"),
                  bg=self.BG, fg=self.INK).pack(side="left", padx=(14, 6))
-        self._stats_tag_var = tk.StringVar(value="全部")
+        self._stats_tag_var = tk.StringVar(value=tr("全部"))
         self._stats_tag_cb = ttk.Combobox(
             toolbar, textvariable=self._stats_tag_var,
-            values=["全部"] + list(self.cfg["tags"]), width=10,
+            values=[tr("全部")] + list(self.cfg["tags"]), width=10,
             state="readonly", font=("Microsoft YaHei", 9))
         self._stats_tag_cb.pack(side="left")
         self._stats_tag_cb.bind("<<ComboboxSelected>>",
@@ -3078,9 +3257,9 @@ class FocusGuard:
         sumf.pack(fill="x", padx=16, pady=(14, 8))
         self._stat_cards = {}
         self._stat_card_labels = {}
-        for key, label in (("today", "今日专注"), ("total", "累计专注"),
-                           ("days", "专注天数"), ("tomato", "完成番茄"),
-                           ("distract", "累计分心")):
+        for key, label in (("today", tr("今日专注")), ("total", tr("累计专注")),
+                           ("days", tr("专注天数")), ("tomato", tr("完成番茄")),
+                           ("distract", tr("累计分心"))):
             card = tk.Frame(sumf, bg=self.CARD,
                             highlightbackground=self.BORDER, highlightthickness=1)
             card.pack(side="left", fill="x", expand=True, padx=(0, 8))
@@ -3093,7 +3272,7 @@ class FocusGuard:
             self._stat_cards[key] = v
             self._stat_card_labels[key] = cap
 
-        chartf = tk.LabelFrame(win, text=" 本周专注 ",
+        chartf = tk.LabelFrame(win, text=tr(" 本周专注 "),
                                font=("Microsoft YaHei", 10, "bold"),
                                bg=self.BG, fg=self.INK, padx=8, pady=4)
         self._chart_frame = chartf
@@ -3107,8 +3286,8 @@ class FocusGuard:
         tablef.pack(fill="both", expand=True, padx=16, pady=(0, 6))
         cols = ("date", "span", "tag", "study", "watch", "distract",
                 "tomato", "note", "source")
-        heads = ("日期", "时段", "标签", "专注", "看门", "分心",
-                 "番茄", "备注", "来源")
+        heads = (tr("日期"), tr("时段"), tr("标签"), tr("专注"), tr("看门"), tr("分心"),
+                 tr("番茄"), tr("备注"), tr("来源"))
         widths = (100, 106, 82, 82, 82, 76, 54, 168, 60)
         self.tree = ttk.Treeview(tablef, columns=cols, show="headings",
                                  selectmode="browse", height=12)
@@ -3125,27 +3304,27 @@ class FocusGuard:
 
         brow = tk.Frame(win, bg=self.BG)
         brow.pack(fill="x", padx=16, pady=(2, 10))
-        b = tk.Button(brow, text="＋ 新增记录", font=f_body, bg=self.GREEN,
+        b = tk.Button(brow, text=tr("＋ 新增记录"), font=f_body, bg=self.GREEN,
                       fg=self.ON_PRIMARY, relief="flat", cursor="hand2",
                       command=self._stats_add)
         b.pack(side="left")
         self._hover(b, "success")
-        for txt, cmd in (("编辑选中", self._stats_edit),
-                         ("删除选中", self._stats_delete),
-                         ("导出 CSV", self._stats_export),
-                         ("刷新", self._stats_refresh)):
+        for txt, cmd in ((tr("编辑选中"), self._stats_edit),
+                         (tr("删除选中"), self._stats_delete),
+                         (tr("导出 CSV"), self._stats_export),
+                         (tr("刷新"), self._stats_refresh)):
             b = tk.Button(brow, text=txt, font=f_small, bg=self.NEUTRAL,
                           fg=self.NEUTRAL_FG, relief="flat", cursor="hand2",
                           command=cmd)
             b.pack(side="left", padx=6)
             self._hover(b, "neutral")
-        b = tk.Button(brow, text="关闭", font=f_small, bg=self.NEUTRAL,
+        b = tk.Button(brow, text=tr("关闭"), font=f_small, bg=self.NEUTRAL,
                       fg=self.NEUTRAL_FG, relief="flat", cursor="hand2",
                       command=win.destroy)
         b.pack(side="right")
         self._hover(b, "neutral")
         self._stats_hint = tk.Label(
-            win, text="记录保存在 sessions.json", font=("Microsoft YaHei", 8),
+            win, text=tr("记录保存在 sessions.json"), font=("Microsoft YaHei", 8),
             bg=self.BG, fg=self.GRAY)
         self._stats_hint.pack(fill="x", padx=18, pady=(0, 6))
         win.protocol("WM_DELETE_WINDOW", win.destroy)
@@ -3166,7 +3345,8 @@ class FocusGuard:
                 tag_filter = var.get()
             except Exception:
                 pass
-        if tag_filter == "全部":
+        # 取「全部」的当前语言写法做哨兵：切换语言会重建窗口，值不会跨语言残留
+        if tag_filter == tr("全部"):
             tag_filter = ""
         self._stats_tag_filter = tag_filter
 
@@ -3207,7 +3387,7 @@ class FocusGuard:
             shown_date = r["date"] if r["date"] != last_date else ""
             last_date = r["date"]
             span = span_text(r["start"], r["end"])
-            src = "手动" if r["source"] == "manual" else "自动"
+            src = tr("手动") if r["source"] == "manual" else tr("自动")
             tag = "manual" if r["source"] == "manual" else ("odd" if i % 2 else "")
             t.insert("", "end", iid=str(i), values=(
                 shown_date, span, r.get("tag", ""), fmt_hm(r["study_sec"]),
@@ -3218,6 +3398,7 @@ class FocusGuard:
         self._draw_chart()
 
     _CARD_KEYS = ("today", "total", "days", "tomato", "distract")
+    # 只存中文原件：类属性在模块导入时求值，那时还没读配置，直接 tr() 会永远拿到中文
     _CARD_LABELS = {
         "week":  ("今日专注", "本周专注", "本周天数", "本周番茄", "本周分心"),
         "month": ("今日专注", "本月专注", "本月天数", "本月番茄", "本月分心"),
@@ -3248,13 +3429,13 @@ class FocusGuard:
             bins = []
             for i in range(7):
                 d = start + datetime.timedelta(days=i)
-                bins.append(("%s 周%s" % (d.strftime("%m/%d"), "一二三四五六日"[i]),
+                bins.append((tr("%s 周%s") % (d.strftime("%m/%d"), weekday_label(i)),
                              d, d))
             p0 = start
             p1 = start + datetime.timedelta(days=6)
-            range_text = "本周 %s - %s" % (p0.strftime("%m/%d"),
+            range_text = tr("本周 %s - %s") % (p0.strftime("%m/%d"),
                                           p1.strftime("%m/%d"))
-            chart_title = " 本周专注（周一 - 周日） "
+            chart_title = tr(" 本周专注（周一 - 周日） ")
         elif mode == "month":
             start = today.replace(day=1)
             end = self._month_end(today.year, today.month)
@@ -3263,8 +3444,8 @@ class FocusGuard:
                 d = start + datetime.timedelta(days=i)
                 bins.append((d.strftime("%m/%d"), d, d))
             p0, p1 = start, end
-            range_text = "%d 年 %d 月" % (today.year, today.month)
-            chart_title = " 本月每日专注 "
+            range_text = tr("%d 年 %d 月") % (today.year, today.month)
+            chart_title = tr(" 本月每日专注 ")
         else:
             # 全部：按月聚合，最多展示最近 12 个月；表格仍显示全部记录
             anchor = min(valid_dates) if valid_dates else today
@@ -3283,8 +3464,8 @@ class FocusGuard:
                 d0 = datetime.date(y, m, 1)
                 bins.append(("%d/%02d" % (y, m), d0, self._month_end(y, m)))
             p0, p1 = None, None
-            range_text = "全部记录"
-            chart_title = " 每月专注（近 12 个月） "
+            range_text = tr("全部记录")
+            chart_title = tr(" 每月专注（近 12 个月） ")
         return p0, p1, bins, range_text, chart_title
 
     def _stats_on_period_change(self):
@@ -3316,23 +3497,28 @@ class FocusGuard:
         days = len({r["date"] for r in sub if valid_date(r["date"])})
         tomatoes = sum(r["tomatoes"] for r in sub)
         distract = sum(r["distract_sec"] for r in sub)
+        if is_en():
+            days_txt = ("%d day" if days == 1 else "%d days") % days
+        else:
+            days_txt = tr("%d 天") % days
         vals = {
             "today": fmt_hm(today_sec), "total": fmt_hm(total_sec),
-            "days": "%d 天" % days, "tomato": "%d 个" % tomatoes,
+            "days": days_txt, "tomato": tr("%d 个") % tomatoes,
             "distract": fmt_hm(distract),
         }
-        labels = self._CARD_LABELS.get(mode, self._CARD_LABELS["all"])
+        labels = [tr(x) for x in self._CARD_LABELS.get(
+            mode, self._CARD_LABELS["all"])]
         for key, lab in zip(self._CARD_KEYS, labels):
             self._stat_cards[key].configure(text=vals[key])
             cap = getattr(self, "_stat_card_labels", {}).get(key)
             if cap is not None:
                 cap.configure(text=lab)
         cnt = len(sub)
-        tail = "" if cnt else "（完成一次专注后自动生成，或点「＋ 新增记录」手动补录）"
-        extra = "" if p0 is None else " · 当前范围 %d 条" % cnt
-        tagtxt = (" · 标签「%s」" % tag_filter) if tag_filter else ""
+        tail = "" if cnt else tr("（完成一次专注后自动生成，或点「＋ 新增记录」手动补录）")
+        extra = "" if p0 is None else tr(" · 当前范围 %d 条") % cnt
+        tagtxt = (tr(" · 标签「%s」") % tag_filter) if tag_filter else ""
         self._stats_hint.configure(
-            text="共 %d 条记录%s%s · 双击一行可编辑 · sessions.json%s"
+            text=tr("共 %d 条记录%s%s · 双击一行可编辑 · sessions.json%s")
                  % (len(rows), extra, tagtxt, tail))
 
     def _draw_chart(self):
@@ -3368,7 +3554,7 @@ class FocusGuard:
         base = h - pad_b
         lx = pad_l
         for tg in tags[:6]:
-            label = tg or "未分类"
+            label = tg or tr("未分类")
             c.create_rectangle(lx, 6, lx + 10, 15, fill=color[tg], outline="")
             c.create_text(lx + 14, 10, text=label, anchor="w",
                           font=("Microsoft YaHei", 8), fill=self.GRAY)
@@ -3428,23 +3614,23 @@ class FocusGuard:
         self._stats_refresh()
 
     def _stats_add(self):
-        self._session_dialog(None, "新增记录")
+        self._session_dialog(None, tr("新增记录"))
 
     def _stats_edit(self):
         i = self._stats_selected()
         if i is None or not (0 <= i < len(self._stats_rows)):
-            messagebox.showinfo("我的数据", "请先选中一条记录", parent=self._stats_win)
+            messagebox.showinfo(tr("我的数据"), tr("请先选中一条记录"), parent=self._stats_win)
             return
-        self._session_dialog(self._stats_rows[i], "编辑记录")
+        self._session_dialog(self._stats_rows[i], tr("编辑记录"))
 
     def _stats_delete(self):
         i = self._stats_selected()
         if i is None or not (0 <= i < len(self._stats_rows)):
-            messagebox.showinfo("我的数据", "请先选中一条记录", parent=self._stats_win)
+            messagebox.showinfo(tr("我的数据"), tr("请先选中一条记录"), parent=self._stats_win)
             return
         r = self._stats_rows[i]
         if not messagebox.askyesno(
-                "删除记录", "确定删除 %s %s 这条记录吗？\n删除后无法恢复。"
+                tr("删除记录"), tr("确定删除 %s %s 这条记录吗？\n删除后无法恢复。")
                 % (r["date"], r["start"]), parent=self._stats_win):
             return
         rows = load_sessions()
@@ -3454,27 +3640,27 @@ class FocusGuard:
 
     def _stats_export(self):
         rows = load_sessions()
-        name = "我的数据_%s.csv" % datetime.datetime.now().strftime("%Y%m%d")
+        name = tr("我的数据_%s.csv") % datetime.datetime.now().strftime("%Y%m%d")
         path = os.path.join(APP_DIR, name)
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
-                w.writerow(["日期", "开始", "结束", "专注(秒)", "看门(秒)",
-                            "分心(秒)", "弹窗", "及时回归", "番茄", "标签",
-                            "备注", "来源"])
+                w.writerow([tr("日期"), tr("开始"), tr("结束"), tr("专注(秒)"), tr("看门(秒)"),
+                            tr("分心(秒)"), tr("弹窗"), tr("及时回归"), tr("番茄"), tr("标签"),
+                            tr("备注"), tr("来源")])
                 for r in rows:
                     w.writerow([csv_safe(x) for x in (
                         r["date"], r["start"], span_text(r["start"], r["end"]),
                         r["study_sec"],
                         r["watch_sec"], r["distract_sec"], r["popups"],
                         r["silent"], r["tomatoes"], r.get("tag", ""), r["note"],
-                        "手动" if r["source"] == "manual" else "自动")])
-            self.trace("导出记录 -> %s" % name)
-            messagebox.showinfo("导出完成",
-                                "已导出 %d 条记录到：\n%s" % (len(rows), path),
+                        tr("手动") if r["source"] == "manual" else tr("自动"))])
+            self.trace(tr("导出记录 -> %s") % name)
+            messagebox.showinfo(tr("导出完成"),
+                                tr("已导出 %d 条记录到：\n%s") % (len(rows), path),
                                 parent=self._stats_win)
         except OSError:
-            messagebox.showerror("导出失败", "无法写入 CSV", parent=self._stats_win)
+            messagebox.showerror(tr("导出失败"), tr("无法写入 CSV"), parent=self._stats_win)
 
     def _session_dialog(self, rec, title):
         """非阻塞编辑对话框：不 wait_window / 不 grab 主循环，看门与计时照常跑。"""
@@ -3518,10 +3704,10 @@ class FocusGuard:
             })
         v = {k: tk.StringVar(value=x) for k, x in defaults.items()}
         fields = [
-            ("日期 (YYYY-MM-DD)", "date"), ("开始 (HH:MM)", "start"),
-            ("结束 (HH:MM)", "end"), ("专注时长（分钟）", "study_min"),
-            ("看门时长（分钟）", "watch_min"), ("分心时长（分钟）", "distract_min"),
-            ("完成番茄（个）", "tomatoes"), ("备注", "note"),
+            (tr("日期 (YYYY-MM-DD)"), "date"), (tr("开始 (HH:MM)"), "start"),
+            (tr("结束 (HH:MM)"), "end"), (tr("专注时长（分钟）"), "study_min"),
+            (tr("看门时长（分钟）"), "watch_min"), (tr("分心时长（分钟）"), "distract_min"),
+            (tr("完成番茄（个）"), "tomatoes"), (tr("备注"), "note"),
         ]
         for i, (label, key) in enumerate(fields):
             line = tk.Frame(dlg, bg=self.BG)
@@ -3534,7 +3720,7 @@ class FocusGuard:
                      ).pack(side="left", fill="x", expand=True)
         tagline = tk.Frame(dlg, bg=self.BG)
         tagline.pack(fill="x", padx=18, pady=3)
-        tk.Label(tagline, text="标签", font=fs, bg=self.BG, fg=self.INK,
+        tk.Label(tagline, text=tr("标签"), font=fs, bg=self.BG, fg=self.INK,
                  width=17, anchor="w").pack(side="left")
         self._dlg_tag_var = tk.StringVar(
             value=(rec.get("tag", "") if rec else self.current_tag))
@@ -3562,18 +3748,18 @@ class FocusGuard:
                 self._sync_tag_combo()
             new_rec, err = build_session_record(vals, rec)
             if err:
-                messagebox.showerror("格式错误", err, parent=dlg)
+                messagebox.showerror(tr("格式错误"), err, parent=dlg)
                 return
             self._stats_apply(rec["id"] if rec else None, new_rec)
             finish()
 
         brow = tk.Frame(dlg, bg=self.BG)
         brow.pack(fill="x", padx=18, pady=(12, 16))
-        b = tk.Button(brow, text="取消", font=f, width=9, bg=self.NEUTRAL,
+        b = tk.Button(brow, text=tr("取消"), font=f, width=9, bg=self.NEUTRAL,
                       fg=self.NEUTRAL_FG, relief="flat", command=finish)
         b.pack(side="right", padx=6)
         self._hover(b, "neutral")
-        b = tk.Button(brow, text="保存", font=("Microsoft YaHei", 10, "bold"),
+        b = tk.Button(brow, text=tr("保存"), font=("Microsoft YaHei", 10, "bold"),
                       width=10, bg=self.GREEN, fg=self.ON_PRIMARY,
                       relief="flat", command=confirm)
         b.pack(side="right")
@@ -3604,24 +3790,24 @@ class FocusGuard:
             if self.streak_frozen is None:
                 self.streak_frozen = ((now - self.study_since)
                                       if self.study_since is not None else 0.0)
-            self.trace("看门已暂停（计时冻结）")
+            self.trace(tr("看门已暂停（计时冻结）"))
         else:
             if not self._started:
                 self._started = True
                 self.session_start_wall = datetime.datetime.now()
-                self.trace("开始专注，看门已启动")
+                self.trace(tr("开始专注，看门已启动"))
             else:
-                self.trace("看门已继续")
+                self.trace(tr("看门已继续"))
             if self.streak_frozen is not None:
                 self.study_since = ((now - self.streak_frozen)
                                     if self.streak_frozen > 0 else None)
                 self.streak_frozen = None
         try:
             self.lbl_state.configure(
-                text=("已暂停" if self.paused else "看门中"),
+                text=(tr("已暂停") if self.paused else tr("看门中")),
                 fg=(self.GRAY if self.paused else self.GREEN))
             self.lbl_reason.configure(
-                text=("点「继续专注」恢复" if self.paused else ""))
+                text=(tr("点「继续专注」恢复") if self.paused else ""))
         except Exception:
             pass
         self._sync_pause_button()
@@ -3653,13 +3839,41 @@ class FocusGuard:
         # 静默退出：不弹「本次专注报告」，只把数据落盘（日志 + sessions.json）
         log_event("session_end", "", total)
         self._save_session(total)
-        self.trace("退出，看门时长 %s，累计专注 %s，番茄 %d 个，已静默入库" % (
+        self.trace(tr("退出，看门时长 %s，累计专注 %s，番茄 %d 个，已静默入库") % (
             fmt_dur(total), fmt_dur(self.study_total), self.stat_tomatoes))
         try:
             self.root.destroy()
         except Exception:
             pass
 
+
+
+def _missing_en_keys():
+    """扫描源码里所有 tr("...") 的 key，返回英文表缺的条目（无源码时返回 []）。
+
+    只对源码运行有意义：打包成 EXE 后没有 .py，本条自动跳过，
+    由开发机上的 --selftest 与 CI 负责守住覆盖率。
+    """
+    try:
+        import ast
+        import io as _io
+        from i18n import EN
+    except Exception:
+        return []
+    if FROZEN or not os.path.isfile(__file__) or not __file__.endswith(".py"):
+        return []
+    try:
+        src = _io.open(__file__, encoding="utf-8").read()
+        tree = ast.parse(src)
+        keys = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr":
+                for a in node.args:
+                    if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                        keys.add(a.value)
+        return sorted(k for k in keys if k not in EN)
+    except Exception:
+        return []
 
 
 def run_selftest():
@@ -3743,6 +3957,31 @@ def run_selftest():
     check("说明书可解析", len(blocks) > 100, len(blocks))
     check("说明书章节数", sum(1 for b in blocks if b["kind"] == "h2") >= 14)
 
+    # 中英文切换：英文表覆盖、切换后文案真的变了、切回来一致
+    zh_blocks = len(blocks)
+    try:
+        set_lang("en")
+        check("英文说明书章节数",
+              sum(1 for b in parse_manual() if b["kind"] == "h2") >= 14,
+              sum(1 for b in parse_manual() if b["kind"] == "h2"))
+        check("英文标题可用", "Focus" in manual_title() or "Guide" in manual_title(),
+              manual_title())
+        check("英文文案生效", tr("开始专注") == "Start focus", tr("开始专注"))
+        check("时长格式英文", fmt_dur(65) == "1 min 5 s", fmt_dur(65))
+        check("阈值文案可格式化",
+              tr("阈值 %d 秒 · 每 %d 秒检测") % (5, 2) == "Threshold 5s · checks every 2s",
+              tr("阈值 %d 秒 · 每 %d 秒检测") % (5, 2))
+        missing = _missing_en_keys()
+        check("英文表覆盖全部文案", not missing, missing[:5])
+        set_lang("zh")
+        check("切回中文文案", tr("开始专注") == "开始专注", tr("开始专注"))
+        check("切回中文时长", fmt_dur(65) == "1 分 5 秒", fmt_dur(65))
+        check("中文说明书不受影响", len(parse_manual()) == zh_blocks,
+              len(parse_manual()))
+    except Exception as e:
+        check("语言切换自检", False, repr(e))
+        set_lang("zh")
+
     # 路径可写
     check("程序目录可写", _dir_writable(APP_DIR))
 
@@ -3812,12 +4051,18 @@ def main():
             datetime.datetime.now(), "".join(traceback.format_exception(exc_type, exc, tb))))
     sys.excepthook = hook
 
+    try:                     # 单实例提示也要用用户的界面语言
+        set_lang(load_config().get("lang", "zh"))
+    except Exception:
+        pass
+
     if not acquire_single_instance():
         try:
             r = tk.Tk()
             r.withdraw()
-            messagebox.showwarning("专注看门狗", "已经有一个专注看门狗在运行了。\n"
-                                                "请查看任务栏或已打开的窗口。")
+            messagebox.showwarning(tr("专注看门狗"),
+                                   tr("已经有一个专注看门狗在运行了。\n"
+                                      "请查看任务栏或已打开的窗口。"))
             r.destroy()
         except Exception:
             pass
@@ -3838,7 +4083,7 @@ def main():
         try:
             r = tk.Tk()
             r.withdraw()
-            messagebox.showerror("专注看门狗启动失败", tb[-1200:])
+            messagebox.showerror(tr("专注看门狗启动失败"), tb[-1200:])
             r.destroy()
         except Exception:
             pass
