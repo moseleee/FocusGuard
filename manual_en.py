@@ -226,7 +226,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
     <a href="#s11"><span class="n">11</span>The popup</a>
     <div class="grp">Records and settings</div>
     <a href="#s12"><span class="n">12</span>My data</a>
-    <a href="#s13"><span class="n">13</span>Appearance, privacy, language</a>
+    <a href="#s13"><span class="n">13</span>Settings, appearance, privacy</a>
     <a href="#s14"><span class="n">14</span>Data files and backups</a>
     <div class="grp">Other</div>
     <a href="#s15"><span class="n">15</span>FAQ</a>
@@ -288,20 +288,18 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
   <section id="s3">
     <h2><span class="num">03</span>The main window</h2>
-    <p class="lead">Top to bottom, these are the areas you will use. The window can be resized; if content does not fit, scroll with the wheel.</p>
+    <p class="lead">Everything you need at a glance sits in the first screen — status, clock, the three numbers and one main button. Low-frequency settings (theme, language, pomodoro, log privacy) moved into <b>Settings</b> in the top-right corner.</p>
     <table>
       <thead><tr><th>Area</th><th>What it shows</th></tr></thead>
       <tbody>
-        <tr><td>Banner</td><td>Illustration, the app name, and a language switch in the top-right corner (EN / 中文)</td></tr>
-        <tr><td>Clock card</td><td>A big timer, the focus streak, this session's total, and tomatoes completed</td></tr>
-        <tr><td>Status card</td><td>Current state (Paused / Watching / Focused / Distracted), the verdict line and the window being watched</td></tr>
-        <tr><td>Button row</td><td>Start / Pause, Exit, My data, Guide</td></tr>
-        <tr><td>Quick pause</td><td>One-click pause for 5 / 10 / 15 / 30 minutes, or any number you type</td></tr>
+        <tr><td>Header</td><td>App name and tagline; <b>My data</b>, <b>Guide</b>, <b>Exit</b> and <b>Settings</b> in the top-right corner</td></tr>
+        <tr><td>Hero card</td><td>Status pill (Paused / Watching / On break / Distracted), the focus streak, the big clock, and three numbers on the right: focus minutes, distracted minutes, reminders</td></tr>
+        <tr><td>Action row</td><td>The one main button, “This counts as study”, and the tomato dots</td></tr>
+        <tr><td>Info lines</td><td>The window being watched and the verdict — two small lines, no card around them</td></tr>
+        <tr><td>Quick pause</td><td>5 / 10 / 15 / 30 minutes, a custom value, Start break and Resume now</td></tr>
         <tr><td>Session tag</td><td>The tag attached to this session's record; add, rename or delete tags</td></tr>
-        <tr><td>Appearance &amp; privacy</td><td>Theme, language, log redaction and log rotation</td></tr>
-        <tr><td>Mode</td><td>Smart judgement or focus mode, and the lock buttons</td></tr>
-        <tr><td>Fix misjudgment</td><td>“This counts as study”, plus rule management</td></tr>
-        <tr><td>This session</td><td>Popups, quick returns, total distracted time and running time</td></tr>
+        <tr><td>Detection</td><td>Smart or focus mode, rule management, and the lock / change / clear buttons for the focus target</td></tr>
+        <tr><td>Status bar</td><td>What just happened, how long the app has been running, the threshold and the version</td></tr>
       </tbody>
     </table>
   </section>
@@ -312,13 +310,14 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
     <table>
       <thead><tr><th>Button says</th><th>Meaning</th><th>What pressing it does</th></tr></thead>
       <tbody>
-        <tr><td><b>Start focus</b> (green)</td><td>Never started</td><td>Starts timing and judging; state becomes “Watching”</td></tr>
-        <tr><td><b>Pause</b> (red)</td><td>Currently watching</td><td>Freezes every timer, stops judging and stops popups</td></tr>
-        <tr><td><b>Resume</b> (green)</td><td>Paused, session already started</td><td>Continues where it stopped — nothing is reset</td></tr>
-        <tr><td><b>Paused</b> (grey, disabled)</td><td>Quick pause is running</td><td>Ends by itself, or press “Resume now” to end early</td></tr>
+        <tr><td><b>Start focus</b> (solid accent)</td><td>Never started</td><td>Starts timing and judging; state becomes “Watching”</td></tr>
+        <tr><td><b>Pause</b> (grey)</td><td>Currently watching</td><td>Freezes every timer, stops judging and stops popups</td></tr>
+        <tr><td><b>Resume</b> (solid accent)</td><td>Paused, session already started</td><td>Continues where it stopped — nothing is reset</td></tr>
+        <tr><td><b>On break</b> (grey, disabled)</td><td>Quick pause is running</td><td>Ends by itself, or press “Resume now” to end early</td></tr>
       </tbody>
     </table>
     <p>Pausing freezes the clock, the streak and the distracted timer. Time spent paused is never counted as study time and never counted as distraction.</p>
+    <div class="tip">While watching, the main button drops to <b>grey</b>. It still works — it just stops competing for attention. Pausing should be a decision, not a reflex.</div>
     <div class="tip">Closing the window writes the session to <code>sessions.json</code> silently — there is no “here is your report” dialog. Sessions shorter than 15 seconds are not saved at all.</div>
   </section>
 
@@ -440,10 +439,10 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
   </section>
 
   <section id="s13">
-    <h2><span class="num">13</span>Appearance, privacy, language</h2>
-    <p class="lead">All three apply immediately and are saved locally.</p>
+    <h2><span class="num">13</span>Settings, appearance, privacy</h2>
+    <p class="lead">Theme, language, pomodoro, log privacy and log rotation live in one place: <b>Settings</b>, in the top-right corner. Everything applies immediately and is saved locally.</p>
     <p><b>Theme</b> — four palettes: Warm, Night, Mint, Blue. Switching never touches your data.</p>
-    <p><b>Language</b> — 中文 or English. The window rebuilds itself in place; timers, verdicts, tags and statistics survive the switch. You can also click the small EN / 中文 link in the top-right corner of the banner.</p>
+    <p><b>Language</b> — 中文 or English. The window rebuilds itself in place; timers, verdicts, tags and statistics survive the switch. The language row is in the same Settings window; switching also reopens Settings in the new language so you can keep going.</p>
     <p><b>Log privacy</b> — when “Log process name only” is ticked (the default), window titles are written to the log as <code>[title hidden]</code>. Only the process name is kept. Turn it off only if you do not mind document names landing in <code>focus_log.csv</code>.</p>
     <p><b>Rotation</b> — when a log passes the size limit (512 KB by default), it is archived as <code>.1</code>, <code>.2</code>, <code>.3</code> instead of being deleted, so today's data is never lost.</p>
   </section>

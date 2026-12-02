@@ -49,23 +49,26 @@ The trade-off: it cannot distinguish a lecture video from an anime episode on th
 Interface layout (text sketch; the annotated version is chapter 3 of `使用说明.html`, in Chinese):
 
 ```
-┌──────────────────────────────────────────────┐
-│  illustration banner                          │
-├──────────────────────────────────────────────┤
-│  00:25:00  │ streak 12:30 · session 45:00 …   │
-├──────────────────────────────────────────────┤
-│  watching · current window · reason  [Start]  │
-├──────────────────────────────────────────────┤
-│  pass: 5 / 10 / 15 / 30 · custom · resume     │
-│  session tag: … · manage tags                 │
-│  appearance & privacy: theme · language · ... │
-│  mode: smart / focus                          │
-│  correction: count as study · manage rules    │
-│  session stats: popups / returns / distracted │
-├──────────────────────────────────────────────┤
-│  My data · Manual · Quit                      │
-└──────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────┐
+│ Focus Guard · local only · no screenshots        │
+│            My data  Guide  Exit  Settings (right)│
+├──────────────────────────────────────────────────┤
+│ ●Watching  streak 12:30       24:31  24 │ 0 │ 0  │
+│ streak     [Pause] [This counts as study] ●●○○   │
+│ current window / verdict (two small lines)        │
+├──────────────────────────────────────────────────┤
+│ Quick pause  5 10 15 30 min  custom[20]  start   │
+├──────────────────────────────────────────────────┤
+│ Session tag  Thesis Review Reading ＋new manage  │
+├──────────────────────────────────────────────────┤
+│ Detection  Smart  Focus mode            Rules     │
+│ Target: none  Lock  Change  Clear                 │
+├──────────────────────────────────────────────────┤
+│ running 00:12 · threshold 5 s · every 2 s v1.1.1 │
+└──────────────────────────────────────────────────┘
 ```
+
+Theme, language, pomodoro and log privacy live in **Settings** (top-right), off the first screen.
 
 ---
 
@@ -135,7 +138,7 @@ Design details:
 | OCR / content recognition | ❌ reads the window title string only |
 | Connect to the network | ❌ no network requests at all |
 | Upload / telemetry | ❌ no account, no usage reports |
-| Log window titles | ⚠️ redacted by default, process name only; can be turned off in Appearance & Privacy |
+| Log window titles | ⚠️ redacted by default, process name only; can be turned off in Settings |
 
 Redaction is the default because window titles often carry paper titles, client names or file names. The log keeps entries like `WINWORD.EXE`.
 
@@ -157,7 +160,7 @@ Everything lives next to the program (next to the EXE in packaged mode) as plain
 
 ## Configuration
 
-Everything exposed in the UI is under `Appearance & Privacy`. For keys without a UI entry, quit the app and edit `config.json`:
+Everything exposed in the UI is under **Settings** (top-right). For keys without a UI entry, quit the app and edit `config.json`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |

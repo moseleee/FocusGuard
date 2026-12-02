@@ -159,6 +159,7 @@ def run_lang(tag):
                          ("标签管理", app.open_tag_manager),
                          ("新建标签", app.add_tag_dialog),
                          ("使用说明", app.open_manual),
+                         ("设置窗", app.open_settings),
                          ("番茄提示", lambda: app._pomo_notice(
                              fg.tr("专注结束"), fg.tr("起来活动一下，休息 5 分钟")))):
         if try_open(name, opener):

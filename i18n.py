@@ -121,7 +121,7 @@ EN = {
     "已回到学习": "Back to study",
     "番茄钟休息中 · 剩余 %s，不判定分心": "Pomodoro break · %s left, no checks",
     "休息中（免打扰）": "Break (quiet)",
-    "临时放行中 · 剩余 %s，到点自动恢复": "Paused · %s left, auto-resume",
+    "临时放行中 · 剩余 %s，到点自动恢复": "On break · %s left, auto-resume",
     "临时放行（免打扰）": "Quick pause (quiet)",
     "点「继续专注」恢复，当前不判定分心、不计时": "Press Resume — no checks or timing right now",
     "点「开始专注」启动，当前不判定分心、不计时": "Press Start focus — no checks or timing right now",
@@ -154,8 +154,8 @@ EN = {
     "分钟": "min",
     "开始放行": "Pause now",
     "立即恢复": "Resume now",
-    "临时放行中": "Paused",
-    "临时放行中 · 剩余 %s（不判定分心）": "Paused · %s left (no checks)",
+    "临时放行中": "On break",
+    "临时放行中 · 剩余 %s（不判定分心）": "On break · %s left (no checks)",
     "请输入 1 - 180 之间的分钟数。": "Enter a number between 1 and 180.",
     "已经在临时放行中了，可点「立即恢复」提前结束。":
         "Already paused. Click Resume now to end it early.",
@@ -206,6 +206,19 @@ EN = {
     "记录完整标题": "full titles recorded",
     "已切换主题：": "Theme switched: ",
     "已切换语言：": "Language switched to ",
+
+    # ---------- 设置窗 ----------
+    "设置": "Settings",
+    "完成": "Done",
+    "时长": "Duration",
+    "番茄钟": "Pomodoro",
+    "隐私": "Privacy",
+    "判定方式": "Detection",
+    "智能判定": "Smart",
+    "聚焦模式": "Focus mode",
+    "专注(分)": "Focus (min)",
+    "分心(分)": "Distracted",
+    "弹窗(次)": "Reminders",
 
     # ---------- 模式 / 聚焦 ----------
     " 模式 ": " Mode ",

@@ -247,6 +247,35 @@ _THEME_BASE = {
 }
 
 
+def mix(c1, c2, k):
+    """按比例混合两个 #rrggbb：k=0 取 c1，k=1 取 c2。
+
+    Tk 没有 alpha，状态胶囊的「12% 状态色浅底」只能先算成实色。
+    """
+    try:
+        a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#%02x%02x%02x" % tuple(
+            max(0, min(255, int(round(a[i] + (b[i] - a[i]) * k))))
+            for i in range(3))
+    except Exception:
+        return c2
+
+
+def _luma(c):
+    """粗算颜色亮度（0-255），用来判断当前是浅色还是深色主题。"""
+    try:
+        return (int(c[1:3], 16) * 299 + int(c[3:5], 16) * 587
+                + int(c[5:7], 16) * 114) // 1000
+    except Exception:
+        return 220
+
+
+def soft_accent(base, card, light=0.80, dark=0.55):
+    """主色的浅色底：浅色主题往白里混，深色主题少混一点，否则选中态发黑看不见。"""
+    return mix(base, card, dark if _luma(card) < 120 else light)
+
+
 def _mk_theme(name, label, **over):
     d = dict(_THEME_BASE)
     d.update(over)
@@ -1316,6 +1345,7 @@ class FocusGuard:
         except Exception:
             pass
         self._manual_retag()
+        self._apply_state_style()
         self._sync_pause_button()
         self.trace(tr("已切换主题：") + theme_label(name, THEMES[name]["label"]))
 
@@ -1370,7 +1400,18 @@ class FocusGuard:
         self._stats_tag_cb = None
         self._manual_txt = None
 
+        reopen = False
+        try:
+            w = getattr(self, "_settings_win", None)
+            reopen = bool(w is not None and w.winfo_exists())
+        except Exception:
+            reopen = False
         self._build_ui(rebuild=True)
+        if reopen:
+            try:
+                self.root.after(10, self.open_settings)
+            except Exception:
+                pass
         self._sync_pause_button()
         self._update_quick_label()
         self._refresh_rules()
@@ -1417,29 +1458,32 @@ class FocusGuard:
             return
         f_small = ("Microsoft YaHei", 9)
         items = []
+        soft = soft_accent(self.CORAL, self.CARD, light=0.86, dark=0.70)
         for name in self.cfg["tags"]:
             sel = (name == self.current_tag)
-            items.append((("● " if sel else "") + name,
-                          self.CORAL if sel else self.NEUTRAL,
-                          self.ON_PRIMARY if sel else self.NEUTRAL_FG,
+            items.append((name,
+                          soft if sel else self.NEUTRAL,
+                          self.CORAL if sel else self.NEUTRAL_FG,
                           "primary" if sel else "neutral",
                           lambda n=name: self.select_tag(n)))
         items.append((tr("＋ 新建标签"), self.NEUTRAL, self.NEUTRAL_FG,
                       "neutral", self.add_tag_dialog))
         items.append((tr("管理标签"), self.NEUTRAL, self.NEUTRAL_FG,
                       "neutral", self.open_tag_manager))
-        per_row = 5
+        per_row = 6
         line = None
         for idx, (text, bg, fg, role, cmd) in enumerate(items):
             if idx % per_row == 0:
                 line = tk.Frame(row, bg=self.CARD)
                 line.pack(fill="x", pady=1)
+            sel = (bg != self.NEUTRAL and bg != self.CARD)
             b = tk.Button(line, text=text, font=f_small, padx=10, pady=3,
                           bg=bg, fg=fg, relief="flat",
-                          activebackground=self.PRIMARY_HOVER,
+                          activebackground=(bg if sel else self.PRIMARY_HOVER),
                           cursor="hand2", command=cmd)
             b.pack(side="left", padx=(0, 6))
-            self._hover(b, role)
+            if not sel:
+                self._hover(b, role)
 
     def select_tag(self, name):
         self.current_tag = "" if self.current_tag == name else name
@@ -1726,12 +1770,12 @@ class FocusGuard:
             elif self.paused:
                 self.btn_pause.configure(
                     text=(tr("继续专注") if self._started else tr("开始专注")),
-                    bg=self.GREEN, fg=self.ON_PRIMARY, state="normal",
-                    activebackground=self.SUCCESS_HOVER)
+                    bg=self.CORAL, fg=self.ON_PRIMARY, state="normal",
+                    activebackground=self.PRIMARY_ACTIVE)
             else:
                 self.btn_pause.configure(
-                    text=tr("暂停守护"), bg=self.CORAL, fg=self.ON_PRIMARY,
-                    state="normal", activebackground=self.PRIMARY_ACTIVE)
+                    text=tr("暂停守护"), bg=self.NEUTRAL, fg=self.NEUTRAL_FG,
+                    state="normal", activebackground=self.NEUTRAL_HOVER)
         except Exception:
             pass
 
@@ -1757,10 +1801,11 @@ class FocusGuard:
                     w.destroy()
                 except Exception:
                     pass
+        self._settings_win = None
         self.root.title(tr(APP_NAME))
         self.root.configure(bg=self.BG)
         self.root.resizable(True, True)       # 允许自由放大 / 缩小
-        self.root.minsize(560, 420)           # 再小则靠滚动查看全部内容
+        self.root.minsize(640, 540)           # 再小则靠滚动查看全部内容
         self._setup_styles()
 
         # 可滚动内容区：窗口缩小时仍能滚动查看所有卡片
@@ -1792,337 +1837,271 @@ class FocusGuard:
         f_title = ("Microsoft YaHei", 11, "bold")
         f_body = ("Microsoft YaHei", 10)
         f_small = ("Microsoft YaHei", 9)
+        f_tiny = ("Microsoft YaHei", 8)
 
-        # ---- 顶部插画横幅 ----
-        self.banner = tk.Canvas(self.content, width=620, height=168,
-                                highlightthickness=0, bd=0, bg=self.BG)
+        # ============ 品牌条 96px：标题 + 隐私说明 + 右上工具 ============
+        self.banner = tk.Frame(self.content, bg=self.CARD, height=96)
         self.banner.pack(fill="x")
+        self.banner.pack_propagate(False)
         self._banner_job = None
-        self._banner_scaled = None     # 缓存缩放后的 PhotoImage，防止被 GC
+        self._banner_scaled = None
         self.banner.bind("<Configure>", self._on_banner_resize)
-        self._paint_banner(620)
 
-        # ---- 计时卡片：进度环 + 数字 ----
-        tc = tk.Frame(self.content, bg=self.CARD,
-                      highlightbackground=self.BORDER, highlightthickness=1)
-        tc.pack(fill="x", padx=16, pady=(12, 8))
+        # 右下角装饰弧线：纯 Canvas，不参与布局
+        self.banner_decor = tk.Canvas(self.banner, width=210, height=52,
+                                      bg=self.CARD, highlightthickness=0, bd=0)
+        self.banner_decor.place(relx=1.0, x=-20, y=42, anchor="ne")
 
-        # 上排：时钟 + 竖分隔 + 右侧统计；下面再放番茄钟设置。
-        # 必须先各自装进独立的行容器，否则 pack 会把后面的行也摆到同一横排里挤压。
-        toprow = tk.Frame(tc, bg=self.CARD)
-        toprow.pack(fill="x")
+        _bl = tk.Frame(self.banner, bg=self.CARD)
+        _bl.place(x=18, y=13)
+        self.lbl_app_name = tk.Label(_bl, text=tr(APP_NAME),
+                                     font=("Microsoft YaHei", 18, "bold"),
+                                     bg=self.CARD, fg=self.BANNER_INK, anchor="w")
+        self.lbl_app_name.pack(anchor="w")
+        _bs = tk.Frame(_bl, bg=self.CARD)
+        _bs.pack(anchor="w", pady=(3, 0))
+        tk.Label(_bs, text="\u25cf", font=("Microsoft YaHei", 6), bg=self.CARD,
+                 fg=self.GREEN).pack(side="left", padx=(0, 5))
+        tk.Label(_bs, text=tr("纯本地 · 不截屏 · 不联网"), font=f_tiny,
+                 bg=self.CARD, fg=self.BANNER_SUB).pack(side="left")
 
-        # 只留裸时钟：进度环的 arc 在极小 extent 下会被 Tk 渲染成整圈（第 2 秒全红）
-        ringbox = tk.Frame(toprow, bg=self.CARD)
-        ringbox.pack(side="left", padx=(16, 12), pady=(14, 12))
-        self.lbl_clock = tk.Label(ringbox, text="00:00", width=6,
-                                  font=("Consolas", 33, "bold"),
+        _bt = tk.Frame(self.banner, bg=self.CARD)
+        _bt.place(relx=1.0, x=-12, y=11, anchor="ne")
+        for _txt, _cmd in ((tr("我的数据"), self.open_stats),
+                           (tr("使用说明"), self.open_manual),
+                           (tr("退出"), self.request_quit),
+                           (tr("设置"), self.open_settings)):
+            _b = tk.Button(_bt, text=_txt, font=f_tiny, bg=self.CARD,
+                           fg=self.GRAY, relief="flat", bd=0, padx=6, pady=3,
+                           cursor="hand2", activebackground=self.NEUTRAL,
+                           activeforeground=self.INK, command=_cmd)
+            _b.pack(side="left", padx=(2, 0))
+
+        # ============ Hero：状态 + 时钟 + 主操作 ============
+        hero = tk.Frame(self.content, bg=self.CARD,
+                        highlightbackground=self.BORDER, highlightthickness=1)
+        hero.pack(fill="x", padx=14, pady=(14, 8))
+        self._state_color = self.GRAY
+        self.state_bar = tk.Frame(hero, width=4, bg=self._state_color)
+        self.state_bar.place(x=0, y=0, relheight=1.0)
+
+        htop = tk.Frame(hero, bg=self.CARD)
+        htop.pack(fill="x", padx=(18, 14), pady=(13, 0))
+        _pill_bg = soft_accent(self.GRAY, self.CARD, light=0.86, dark=0.74)
+        self.state_pill = tk.Frame(htop, bg=_pill_bg)
+        self.state_pill.pack(side="left")
+        self.state_dot = tk.Canvas(self.state_pill, width=9, height=9,
+                                   bg=_pill_bg, highlightthickness=0, bd=0)
+        self.state_dot.pack(side="left", padx=(9, 0))
+        self.state_dot.create_oval(1, 1, 8, 8, fill=self._state_color,
+                                   outline="", tags=("dot",))
+        self.lbl_state = tk.Label(self.state_pill, text=tr("已暂停"),
+                                  font=("Microsoft YaHei", 9, "bold"),
+                                  bg=_pill_bg, fg=self.INK)
+        self.lbl_state.pack(side="left", padx=(6, 10), pady=3)
+
+        self.lbl_streak = tk.Label(htop, text=tr("0 秒"),
+                                   font=("Consolas", 11, "bold"),
+                                   bg=self.CARD, fg=self.INK)
+        self.lbl_streak.pack(side="right")
+        tk.Label(htop, text=tr("连续专注"), font=f_tiny, bg=self.CARD,
+                 fg=self.GRAY).pack(side="right", padx=(0, 6))
+        hmid = tk.Frame(hero, bg=self.CARD)
+        hmid.pack(fill="x", padx=(18, 14), pady=(6, 0))
+        _cb = tk.Frame(hmid, bg=self.CARD)
+        _cb.pack(side="left", anchor="w")
+        self.lbl_clock = tk.Label(_cb, text="00:00", font=("Consolas", 38, "bold"),
                                   bg=self.CARD, fg=self.CORAL, anchor="w")
         self.lbl_clock.pack(anchor="w")
-        self.lbl_clock_sub = tk.Label(ringbox, text=tr("未开始"),
-                                      font=("Microsoft YaHei", 9),
+        _sub = tk.Frame(_cb, bg=self.CARD)
+        _sub.pack(anchor="w", pady=(1, 0))
+        self.lbl_clock_sub = tk.Label(_sub, text=tr("未开始"), font=f_tiny,
                                       bg=self.CARD, fg=self.GRAY, anchor="w")
-        self.lbl_clock_sub.pack(anchor="w", pady=(2, 0))
-        tk.Frame(toprow, bg=self.TRACK, width=1).pack(side="left", fill="y",
-                                                      pady=16)
+        self.lbl_clock_sub.pack(side="left")
+        self.lbl_ring_state = tk.Label(_sub, text="", font=f_tiny, bg=self.CARD,
+                                       fg=self.FAINT, anchor="w")
+        self.lbl_ring_state.pack(side="left", padx=(8, 0))
 
-        right = tk.Frame(toprow, bg=self.CARD)
-        right.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=12)
-        self.lbl_ring_state = tk.Label(right, text=tr("连续专注"), font=f_small,
-                                       bg=self.CARD, fg=self.GRAY, anchor="w")
-        self.lbl_ring_state.pack(fill="x")
-        self.lbl_streak = tk.Label(right, text=tr("0 秒"),
-                                   font=("Microsoft YaHei", 15, "bold"),
-                                   bg=self.CARD, fg=self.INK, anchor="w")
-        self.lbl_streak.pack(fill="x", pady=(0, 8))
-        self.lbl_total = tk.Label(right, text=tr("本次累计专注  0 秒"), font=f_body,
-                                  bg=self.CARD, fg=self.INK, anchor="w")
-        self.lbl_total.pack(fill="x")
-        tk.Label(right, text=tr("完成番茄"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY, anchor="w").pack(fill="x", pady=(8, 0))
-        self.tomato_c = tk.Canvas(right, width=210, height=22, bg=self.CARD,
-                                  highlightthickness=0, bd=0)
-        self.tomato_c.pack(fill="x")
-        self.lbl_tomato_n = tk.Label(right, text=tr("0 个"), font=f_small,
-                                     bg=self.CARD, fg=self.GRAY, anchor="w")
-        self.lbl_tomato_n.pack(fill="x")
+        _stats = tk.Frame(hmid, bg=self.CARD)
+        _stats.pack(side="right", anchor="s", pady=(0, 4))
+        for _i, (_key, _attr) in enumerate((("专注(分)", "lbl_stat_focus"),
+                                            ("分心(分)", "lbl_stat_distract"),
+                                            ("弹窗(次)", "lbl_stat_popup"))):
+            if _i:
+                tk.Frame(_stats, bg=self.TRACK, width=1, height=30).grid(
+                    row=0, column=_i * 2 - 1, padx=(10, 0))
+            _cell = tk.Frame(_stats, bg=self.CARD)
+            _cell.grid(row=0, column=_i * 2, padx=(10, 0) if _i else 0, sticky="e")
+            _v = tk.Label(_cell, text="0", font=("Consolas", 15, "bold"),
+                          bg=self.CARD, fg=self.INK)
+            _v.pack(anchor="e")
+            tk.Label(_cell, text=tr(_key), font=f_tiny, bg=self.CARD,
+                     fg=self.GRAY).pack(anchor="e")
+            setattr(self, _attr, _v)
 
-        tk.Frame(tc, bg=self.TRACK, height=1).pack(fill="x", padx=14, pady=(4, 8))
-        prow = tk.Frame(tc, bg=self.CARD)
-        prow.pack(fill="x", padx=14, pady=(0, 2))
-        self.pomo_var = tk.BooleanVar(value=self.pomo_enabled)
-        tk.Checkbutton(prow, text=tr("番茄钟周期"), variable=self.pomo_var,
-                       font=f_body, bg=self.CARD, fg=self.INK,
-                       activebackground=self.CARD, selectcolor=self.CARD,
-                       command=self.on_pomo_toggle).pack(side="left")
-        self.lbl_pomo_hint = tk.Label(
-            prow,
-            text=(tr("到点提醒 · 休息免打扰") if self.pomo_enabled else tr("关闭时只计时，不打断")),
-            font=f_small, bg=self.CARD, fg=self.GRAY)
-        self.lbl_pomo_hint.pack(side="right")
-
-        prow2 = tk.Frame(tc, bg=self.CARD)
-        prow2.pack(fill="x", padx=14, pady=(0, 12))
-        self.focus_min_var = tk.StringVar(value=str(self.pomo_focus_sec // 60))
-        self.break_min_var = tk.StringVar(value=str(self.pomo_break_sec // 60))
-        tk.Label(prow2, text=tr("专注"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left")
-        sp1 = tk.Spinbox(prow2, from_=1, to=120, width=4, font=f_small,
-                         textvariable=self.focus_min_var, command=self.on_pomo_change,
-                         relief="solid", bd=1, justify="center")
-        sp1.pack(side="left", padx=(4, 2))
-        sp1.bind("<FocusOut>", lambda e: self.on_pomo_change())
-        tk.Label(prow2, text=tr("分"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left", padx=(0, 14))
-        tk.Label(prow2, text=tr("休息"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left")
-        sp2 = tk.Spinbox(prow2, from_=1, to=60, width=4, font=f_small,
-                         textvariable=self.break_min_var, command=self.on_pomo_change,
-                         relief="solid", bd=1, justify="center")
-        sp2.pack(side="left", padx=(4, 2))
-        sp2.bind("<FocusOut>", lambda e: self.on_pomo_change())
-        tk.Label(prow2, text=tr("分"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left")
-
-        # ---- 状态卡片 ----
-        sc = tk.Frame(self.content, bg=self.CARD,
-                      highlightbackground=self.BORDER, highlightthickness=1)
-        sc.pack(fill="x", padx=16, pady=(2, 8))
-        top = tk.Frame(sc, bg=self.CARD)
-        top.pack(fill="x", padx=14, pady=(10, 0))
-        self.lbl_state = tk.Label(top, text=tr("已暂停"),
-                                  font=("Microsoft YaHei", 15, "bold"),
-                                  bg=self.CARD, fg=self.GRAY, anchor="w")
-        self.lbl_state.pack(side="left")
-        self.lbl_reason = tk.Label(top, text=tr("点「开始专注」启动"),
-                                   font=f_small, bg=self.CARD,
-                                   fg=self.GRAY, anchor="e")
-        self.lbl_reason.pack(side="right")
-        self.lbl_window = tk.Label(sc, text=tr("当前窗口：—"), font=f_body,
-                                   bg=self.CARD, fg=self.INK, anchor="w",
-                                   wraplength=560, justify="left")
-        self.lbl_window.pack(fill="x", padx=14, pady=(6, 2))
-        self.lbl_judge = tk.Label(sc, text=tr("判定：—"), font=f_small, bg=self.CARD,
-                                  fg=self.GRAY, anchor="w", justify="left",
-                                  wraplength=560)
-        self.lbl_judge.pack(fill="x", padx=14, pady=(0, 10))
-
-        # ---- 控制行 ----
-        row = tk.Frame(self.content, bg=self.BG)
-        row.pack(fill="x", padx=16, pady=(2, 4))
-        self.btn_pause = tk.Button(row, text=tr("开始专注"), font=f_body, width=12,
-                                   bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
-                                   activebackground=self.SUCCESS_HOVER, cursor="hand2",
+        hact = tk.Frame(hero, bg=self.CARD)
+        hact.pack(fill="x", padx=(18, 14), pady=(12, 14))
+        self.btn_pause = tk.Button(hact, text=tr("开始专注"),
+                                   font=("Microsoft YaHei", 10, "bold"),
+                                   bg=self.CORAL, fg=self.ON_PRIMARY, relief="flat",
+                                   bd=0, padx=20, pady=7, cursor="hand2",
+                                   activebackground=self.PRIMARY_ACTIVE,
                                    command=self.toggle_pause)
         self.btn_pause.pack(side="left")
-        tk.Button(row, text=tr("退出"), font=f_body, width=8, bg=self.NEUTRAL, fg=self.INK,
-                  relief="flat", cursor="hand2",
-                  command=self.request_quit).pack(side="left", padx=8)
-        tk.Button(row, text=tr("我的数据"), font=f_body, width=10, bg=self.TEAL,
-                  fg=self.ON_PRIMARY, relief="flat", cursor="hand2",
-                  activebackground=self.TEAL,
-                  command=self.open_stats).pack(side="left", padx=(0, 8))
-        _h = tk.Button(row, text=tr("使用说明"), font=f_body, width=10,
-                       bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
-                       activebackground=self.NEUTRAL_HOVER, cursor="hand2",
-                       command=self.open_manual)
-        _h.pack(side="left", padx=(0, 8))
-        self._hover(_h, "neutral")
 
-        # 阈值说明单独占一行右对齐：英文比中文长，塞在按钮右侧会被右边缘裁掉
-        hintrow = tk.Frame(self.content, bg=self.BG)
-        hintrow.pack(fill="x", padx=18, pady=(0, 6))
-        self.lbl_hint = tk.Label(
-            hintrow, text=tr("阈值 %d 秒 · 每 %d 秒检测") % (self.threshold, self.poll),
-            font=f_small, bg=self.BG, fg=self.GRAY, anchor="e")
-        self.lbl_hint.pack(side="right")
+        _learn = tk.Button(hact, text=tr("这一刻算学习"), font=f_small,
+                           bg=self.CARD_ALT, fg=self.INK, relief="flat", bd=0,
+                           padx=10, pady=6, cursor="hand2",
+                           activebackground=self.NEUTRAL_HOVER,
+                           command=self.open_learn_dialog)
+        _learn.pack(side="left", padx=(10, 0))
 
-        # ---- 临时放行（快捷暂停） ----
+        _pomo = tk.Frame(hact, bg=self.CARD)
+        _pomo.pack(side="right")
+        self.tomato_c = tk.Canvas(_pomo, width=116, height=14, bg=self.CARD,
+                                  highlightthickness=0, bd=0)
+        self.tomato_c.pack(side="left")
+        self.lbl_tomato_n = tk.Label(_pomo, text=tr("0 个"), font=f_tiny,
+                                     bg=self.CARD, fg=self.GRAY)
+        self.lbl_tomato_n.pack(side="left", padx=(4, 0))
+
+        # 当前窗口 / 判定说明：两行极轻的小字，不占卡片
+        _inf = tk.Frame(self.content, bg=self.BG)
+        _inf.pack(fill="x", padx=18, pady=(0, 8))
+        self.lbl_window = tk.Label(_inf, text=tr("当前窗口：—"), font=f_tiny,
+                                   bg=self.BG, fg=self.GRAY, anchor="w",
+                                   justify="left", wraplength=560)
+        self.lbl_window.pack(fill="x")
+        self.lbl_reason = tk.Label(_inf, text=tr("点「开始专注」启动"), font=f_tiny,
+                                   bg=self.BG, fg=self.FAINT, anchor="w",
+                                   justify="left", wraplength=560)
+        self.lbl_reason.pack(fill="x")
+
+        # ============ 临时放行：一行 ============
         qc = tk.Frame(self.content, bg=self.CARD,
                       highlightbackground=self.BORDER, highlightthickness=1)
-        qc.pack(fill="x", padx=16, pady=(2, 8))
-        qh = tk.Frame(qc, bg=self.CARD)
-        qh.pack(fill="x", padx=14, pady=(10, 4))
-        tk.Label(qh, text=tr("临时放行"), font=f_title, bg=self.CARD,
-                 fg=self.INK).pack(side="left")
-        self.lbl_quick = tk.Label(
-            qh, text=tr("接电话 / 倒水时一键放行，到点自动恢复"),
-            font=f_small, bg=self.CARD, fg=self.GRAY)
-        self.lbl_quick.pack(side="right")
+        qc.pack(fill="x", padx=14, pady=(0, 8))
         qrow = tk.Frame(qc, bg=self.CARD)
-        qrow.pack(fill="x", padx=14, pady=(0, 4))
+        qrow.pack(fill="x", padx=14, pady=(10, 0))
+        tk.Label(qrow, text=tr("临时放行"), font=f_title, bg=self.CARD,
+                 fg=self.INK).pack(side="left")
+
+        _seg = tk.Frame(qrow, bg=self.CARD_ALT)
+        _seg.pack(side="left", padx=(12, 6))
         for _m in (5, 10, 15, 30):
-            _b = tk.Button(qrow, text=tr("%d 分钟") % _m, font=f_small, width=9,
-                           bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+            _b = tk.Button(_seg, text=str(_m), font=f_small, bg=self.CARD_ALT,
+                           fg=self.NEUTRAL_FG, relief="flat", bd=0, padx=7, pady=2,
                            activebackground=self.NEUTRAL_HOVER, cursor="hand2",
                            command=lambda mm=_m: self.start_quick_pause(mm))
-            _b.pack(side="left", padx=(0, 6))
-            self._hover(_b, "neutral")
-        crow = tk.Frame(qc, bg=self.CARD)
-        crow.pack(fill="x", padx=14, pady=(2, 12))
-        tk.Label(crow, text=tr("自定义"), font=f_small, bg=self.CARD,
+            _b.pack(side="left", padx=1, pady=2)
+        tk.Label(qrow, text=tr("分钟"), font=f_tiny, bg=self.CARD,
                  fg=self.GRAY).pack(side="left")
-        self.quick_min_var = tk.StringVar(value="20")
-        _e = tk.Entry(crow, textvariable=self.quick_min_var, font=f_small, width=5,
-                      bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid", bd=1,
-                      justify="center", insertbackground=self.INK)
-        _e.pack(side="left", padx=(6, 2))
-        tk.Label(crow, text=tr("分钟"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left", padx=(0, 8))
-        _b = tk.Button(crow, text=tr("开始放行"), font=f_small, width=10,
-                       bg=self.TEAL, fg=self.ON_PRIMARY, relief="flat",
-                       activebackground=self.PRIMARY_HOVER, cursor="hand2",
-                       command=self.start_quick_pause_custom)
-        _b.pack(side="left", padx=(0, 6))
-        self._hover(_b, "teal")
+
+        # 右侧从右往左摆：立即恢复 / 开始放行 / 分钟 / 输入框 / 自定义
         self.btn_quick_resume = tk.Button(
-            crow, text=tr("立即恢复"), font=f_small, width=10,
-            bg=self.NEUTRAL, fg=self.NEUTRAL_FG, relief="flat",
+            qrow, text=tr("立即恢复"), font=f_small, bg=self.CARD_ALT,
+            fg=self.NEUTRAL_FG, relief="flat", bd=0, padx=9, pady=3,
             activebackground=self.NEUTRAL_HOVER, cursor="hand2",
             command=lambda: self.end_quick_pause(True))
-        self.btn_quick_resume.pack(side="left")
-        self._hover(self.btn_quick_resume, "neutral")
-        self._update_quick_label()      # 初始就按「未放行」渲染，否则按钮可点但毫无反应
+        self.btn_quick_resume.pack(side="right")
 
-        # ---- 本次标签 ----
+        _go = tk.Button(qrow, text=tr("开始放行"), font=f_small, bg=self.TEAL,
+                        fg=self.ON_PRIMARY, relief="flat", bd=0, padx=9, pady=3,
+                        activebackground=self.PRIMARY_HOVER, cursor="hand2",
+                        command=self.start_quick_pause_custom)
+        _go.pack(side="right", padx=(0, 6))
+
+        self.quick_min_var = tk.StringVar(value="20")
+        _e = tk.Entry(qrow, textvariable=self.quick_min_var, font=f_small, width=4,
+                      bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid", bd=1,
+                      justify="center", insertbackground=self.INK)
+        _e.pack(side="right", padx=(4, 4), ipady=2)
+        tk.Label(qrow, text=tr("自定义"), font=f_tiny, bg=self.CARD,
+                 fg=self.GRAY).pack(side="right", padx=(8, 0))
+
+        self.lbl_quick = tk.Label(qc, text=tr("接电话 / 倒水时一键放行，到点自动恢复"),
+                                  font=f_tiny, bg=self.CARD, fg=self.GRAY,
+                                  anchor="w")
+        self.lbl_quick.pack(fill="x", padx=14, pady=(3, 9))
+
+        # ============ 本次标签：一行 ============
         gc = tk.Frame(self.content, bg=self.CARD,
                       highlightbackground=self.BORDER, highlightthickness=1)
-        gc.pack(fill="x", padx=16, pady=(2, 8))
+        gc.pack(fill="x", padx=14, pady=(0, 8))
         gh = tk.Frame(gc, bg=self.CARD)
-        gh.pack(fill="x", padx=14, pady=(10, 4))
+        gh.pack(fill="x", padx=14, pady=(10, 5))
         tk.Label(gh, text=tr("本次标签"), font=f_title, bg=self.CARD,
                  fg=self.INK).pack(side="left")
         tk.Label(gh, text=tr("记录会带上标签，可在「我的数据」按标签查看"),
-                 font=f_small, bg=self.CARD, fg=self.GRAY).pack(side="right")
+                 font=f_tiny, bg=self.CARD, fg=self.GRAY).pack(side="right")
         self.tag_row = tk.Frame(gc, bg=self.CARD)
-        self.tag_row.pack(fill="x", padx=14, pady=(0, 10))
+        self.tag_row.pack(fill="x", padx=14, pady=(0, 8))
         self._render_tag_chips()
 
-        # ---- 外观与隐私 ----
-        ac = tk.Frame(self.content, bg=self.CARD,
+        # ============ 判定方式：两行 ============
+        mc = tk.Frame(self.content, bg=self.CARD,
                       highlightbackground=self.BORDER, highlightthickness=1)
-        ac.pack(fill="x", padx=16, pady=(2, 8))
-        ah = tk.Frame(ac, bg=self.CARD)
-        ah.pack(fill="x", padx=14, pady=(10, 6))
-        tk.Label(ah, text=tr("外观与隐私"), font=f_title, bg=self.CARD,
+        mc.pack(fill="x", padx=14, pady=(0, 8))
+        mrow = tk.Frame(mc, bg=self.CARD)
+        mrow.pack(fill="x", padx=14, pady=(10, 0))
+        tk.Label(mrow, text=tr("判定方式"), font=f_title, bg=self.CARD,
                  fg=self.INK).pack(side="left")
-        tk.Label(ah, text=tr("切换即时生效 · 本地保存"), font=f_small,
-                 bg=self.CARD, fg=self.GRAY).pack(side="right")
-        # 主题 / 语言两行用 grid 排：左边标签列按当前语言的实际宽度自动撑开，
-        # 英文的 "Language" 比「语言」长，右边的选项按钮就跟着往右让，不会被压住。
-        agrid = tk.Frame(ac, bg=self.CARD)
-        agrid.pack(fill="x", padx=14, pady=(0, 8))
-        tk.Label(agrid, text=tr("主题"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY, anchor="w").grid(row=0, column=0, sticky="w",
-                                                padx=(0, 10), pady=2)
-        trow = tk.Frame(agrid, bg=self.CARD)
-        trow.grid(row=0, column=1, sticky="w", pady=2)
-        self._theme_var = tk.StringVar(value=self.theme["name"])
-        for _key in THEME_ORDER:
-            _rb = tk.Radiobutton(
-                trow, text=theme_label(_key, THEMES[_key]["label"]), variable=self._theme_var,
-                value=_key, indicatoron=0, font=f_small,
-                bg=self.NEUTRAL, fg=self.NEUTRAL_FG, selectcolor=self.CORAL,
-                activebackground=self.NEUTRAL_HOVER, relief="flat", bd=0,
-                cursor="hand2", command=self.on_theme_change)
-            _rb.pack(side="left", padx=(0, 6), pady=2)
-            self._hover(_rb, "neutral")
 
-        # 语言：中 / 英，切换后整窗重建（Tkinter 没有运行时换文案的机制）
-        tk.Label(agrid, text=tr("语言"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY, anchor="w").grid(row=1, column=0, sticky="w",
-                                                padx=(0, 10), pady=2)
-        lrow = tk.Frame(agrid, bg=self.CARD)
-        lrow.grid(row=1, column=1, sticky="w", pady=2)
-        self._lang_var = tk.StringVar(value=get_lang())
-        for _code in ("zh", "en"):
-            _rb = tk.Radiobutton(
-                lrow, text=LANG_NAMES.get(_code, _code), variable=self._lang_var,
-                value=_code, indicatoron=0, width=9, font=f_small,
-                bg=self.NEUTRAL, fg=self.NEUTRAL_FG, selectcolor=self.TEAL,
-                activebackground=self.NEUTRAL_HOVER, relief="flat", bd=0,
-                cursor="hand2", command=self.on_language_change)
-            _rb.pack(side="left", padx=(0, 6), pady=2)
-            self._hover(_rb, "neutral")
-        # 隐私勾选与日志轮转分两行：英文文案较长，挤一行会把「轮转上限」那段裁掉
-        prow = tk.Frame(ac, bg=self.CARD)
-        prow.pack(fill="x", padx=14, pady=(0, 6))
-        self.privacy_var = tk.BooleanVar(
-            value=bool(self.cfg["privacy_process_only"]))
-        tk.Checkbutton(prow, text=tr("日志只记进程名（隐藏窗口标题）"),
-                       variable=self.privacy_var, font=f_small,
-                       bg=self.CARD, fg=self.INK, activebackground=self.CARD,
-                       selectcolor=self.CARD,
-                       command=self.on_privacy_change).pack(side="left")
-        lrow2 = tk.Frame(ac, bg=self.CARD)
-        lrow2.pack(fill="x", padx=14, pady=(0, 12))
-        tk.Label(lrow2, text=tr("轮转上限"), font=f_small, bg=self.CARD,
-                 fg=self.GRAY).pack(side="left", padx=(0, 4))
-        self.log_kb_var = tk.StringVar(value=str(self.cfg["log_max_kb"]))
-        _sp = tk.Spinbox(lrow2, from_=64, to=8192, increment=64, width=6,
-                         textvariable=self.log_kb_var, font=f_small,
-                         bg=self.INPUT_BG, fg=self.INPUT_FG, relief="solid",
-                         bd=1, justify="center", command=self.on_log_kb_change)
-        _sp.pack(side="left")
-        _sp.bind("<FocusOut>", lambda e: self.on_log_kb_change())
-        tk.Label(lrow2, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_small,
-                 bg=self.CARD, fg=self.GRAY).pack(side="left", padx=(6, 0))
-
-        # ---- 模式区 ----
-        mode = tk.LabelFrame(self.content, text=tr(" 模式 "), font=f_title, bg=self.BG,
-                             fg=self.INK, padx=10, pady=6)
-        mode.pack(fill="x", padx=16, pady=(2, 8))
         self.mode_var = tk.IntVar(value=0)
-        tk.Radiobutton(mode, text=tr("智能判定（按软件 / 内容识别）"), variable=self.mode_var,
-                       value=0, font=f_body, bg=self.BG, fg=self.INK,
-                       activebackground=self.BG, selectcolor=self.BG,
-                       command=self.on_mode_change).pack(anchor="w")
-        tk.Radiobutton(mode, text=tr("聚焦模式（只认锁定的那个窗口）"), variable=self.mode_var,
-                       value=1, font=f_body, bg=self.BG, fg=self.INK,
-                       activebackground=self.BG, selectcolor=self.BG,
-                       command=self.on_mode_change).pack(anchor="w")
-        self.lbl_target = tk.Label(mode, text=tr("聚焦目标：未锁定"), font=f_small,
-                                   bg=self.BG, fg=self.GRAY, anchor="w", wraplength=490)
-        self.lbl_target.pack(fill="x", pady=(4, 4))
-        mrow = tk.Frame(mode, bg=self.BG)
-        mrow.pack(fill="x")
-        tk.Button(mrow, text=tr("锁定刚才的窗口"), font=f_small, width=16, bg=self.NEUTRAL,
-                  fg=self.INK, relief="flat", cursor="hand2",
-                  command=self.lock_last).pack(side="left")
-        tk.Button(mrow, text=tr("更换目标..."), font=f_small, width=13, bg=self.NEUTRAL,
-                  fg=self.INK, relief="flat", cursor="hand2",
-                  command=self.open_picker).pack(side="left", padx=6)
-        tk.Button(mrow, text=tr("清除聚焦"), font=f_small, width=10, bg=self.NEUTRAL,
-                  fg=self.INK, relief="flat", cursor="hand2",
-                  command=self.clear_focus).pack(side="left")
+        _seg_on = soft_accent(self.CORAL, self.CARD)
+        _mseg = tk.Frame(mrow, bg=self.CARD_ALT)
+        _mseg.pack(side="left", padx=(12, 0))
+        for _v, _t in ((0, tr("智能判定")), (1, tr("聚焦模式"))):
+            tk.Radiobutton(_mseg, text=_t, variable=self.mode_var, value=_v,
+                           indicatoron=0, font=f_small, padx=8, pady=2,
+                           bg=self.CARD_ALT, fg=self.INK,
+                           selectcolor=_seg_on, activebackground=self.NEUTRAL_HOVER,
+                           relief="flat", bd=0, cursor="hand2",
+                           command=self.on_mode_change).pack(
+                               side="left", padx=1, pady=2)
 
-        # ---- 误判纠正 ----
-        learn = tk.LabelFrame(self.content, text=tr(" 误判纠正 "), font=f_title, bg=self.BG,
-                              fg=self.INK, padx=10, pady=6)
-        learn.pack(fill="x", padx=16, pady=(2, 8))
-        lrow = tk.Frame(learn, bg=self.BG)
-        lrow.pack(fill="x")
-        tk.Button(lrow, text=tr("这一刻算学习"), font=("Microsoft YaHei", 10, "bold"),
-                  width=15, bg=self.GREEN, fg=self.ON_PRIMARY, relief="flat",
-                  activebackground=self.SUCCESS_HOVER, cursor="hand2",
-                  command=self.open_learn_dialog).pack(side="left")
-        tk.Button(lrow, text=tr("管理规则"), font=f_small, width=10, bg=self.NEUTRAL,
-                  fg=self.INK, relief="flat", cursor="hand2",
-                  command=self.open_rules).pack(side="left", padx=6)
-        self.lbl_rules = tk.Label(lrow, text="", font=f_small, bg=self.BG, fg=self.GRAY)
-        self.lbl_rules.pack(side="left", padx=8)
+        _rules_btn = tk.Button(mrow, text=tr("管理规则"), font=f_small,
+                               bg=self.CARD_ALT, fg=self.NEUTRAL_FG, relief="flat",
+                               bd=0, padx=9, pady=3, cursor="hand2",
+                               activebackground=self.NEUTRAL_HOVER,
+                               command=self.open_rules)
+        _rules_btn.pack(side="right")
+        self.lbl_rules = tk.Label(mrow, text="", font=f_tiny, bg=self.CARD,
+                                  fg=self.GRAY)
+        self.lbl_rules.pack(side="right", padx=(0, 8))
 
-        # ---- 统计 ----
-        stat = tk.LabelFrame(self.content, text=tr(" 本次统计 "), font=f_title, bg=self.BG,
-                             fg=self.INK, padx=10, pady=5)
-        stat.pack(fill="x", padx=16, pady=(2, 6))
-        self.lbl_stats = tk.Label(stat, text=tr("弹窗 0 次 · 及时回归 0 次 · 累计分心 0 秒"),
-                                  font=f_body, bg=self.BG, fg=self.INK, anchor="w")
-        self.lbl_stats.pack(fill="x")
+        mline = tk.Frame(mc, bg=self.CARD)
+        mline.pack(fill="x", padx=14, pady=(7, 0))
+        self.lbl_target = tk.Label(mline, text=tr("聚焦目标：未锁定"), font=f_small,
+                                   bg=self.CARD_ALT, fg=self.GRAY, anchor="w",
+                                   padx=8, pady=3, wraplength=490)
+        self.lbl_target.pack(side="left")
+        for _t, _c in ((tr("锁定刚才的窗口"), self.lock_last),
+                       (tr("更换目标..."), self.open_picker),
+                       (tr("清除聚焦"), self.clear_focus)):
+            _b = tk.Button(mline, text=_t, font=f_small, bg=self.CARD,
+                           fg=self.INK, relief="flat", bd=0, padx=8, pady=3,
+                           cursor="hand2", activebackground=self.CARD_ALT,
+                           command=_c)
+            _b.pack(side="left", padx=(8, 0))
 
-        self.lbl_footer = tk.Label(self.content, text=tr("日志：focus_log.csv"), font=f_small,
-                                   bg=self.BG, fg=self.GRAY, anchor="w")
-        self.lbl_footer.pack(fill="x", padx=18, pady=(2, 4))
+        self.lbl_judge = tk.Label(mc, text=tr("判定：—"), font=f_tiny, bg=self.CARD,
+                                  fg=self.FAINT, anchor="w", justify="left",
+                                  wraplength=560)
+        self.lbl_judge.pack(fill="x", padx=14, pady=(6, 9))
+
+        # ============ 底部状态条 ============
+        bar = tk.Frame(self.content, bg=self.CARD_ALT)
+        bar.pack(fill="x")
+        # 右侧先摆：窗口被拖窄时优先保住阈值与版本，压缩左侧那行滚动痕迹
+        tk.Label(bar, text="v" + APP_VERSION, font=("Consolas", 8),
+                 bg=self.CARD_ALT, fg=self.FAINT).pack(side="right", padx=(0, 14))
+        self.lbl_hint = tk.Label(bar, text=tr("阈值 %d 秒 · 每 %d 秒检测") % (
+            self.threshold, self.poll), font=f_tiny, bg=self.CARD_ALT, fg=self.FAINT)
+        self.lbl_hint.pack(side="right", padx=(0, 12))
+        self.lbl_footer = tk.Label(bar, text=tr("日志：focus_log.csv"), font=f_tiny,
+                                   bg=self.CARD_ALT, fg=self.GRAY, anchor="w")
+        self.lbl_footer.pack(side="left", fill="x", expand=True, padx=(14, 8), pady=6)
 
         # 按实际内容高度定初始窗口；用户上次调整过则恢复其尺寸
         self._fit_text_widths()          # 先按当前语言的实际字宽补齐写死的宽度
@@ -2140,18 +2119,191 @@ class FocusGuard:
         req_w = self.content.winfo_reqwidth() + 8      # 内容宽度，避免按钮被右边缘裁掉
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        w, h = max(620, min(req_w, sw - 80)), min(req_h, max(420, sh - 40))
+        w, h = max(660, min(req_w, sw - 80)), min(req_h, max(520, sh - 40))
         cw, ch = self.cfg.get("win_w"), self.cfg.get("win_h")
         if (isinstance(cw, int) and isinstance(ch, int)
-                and 560 <= cw <= min(1600, sw)
-                and 420 <= ch <= min(1400, sh)):
+                and 640 <= cw <= min(1600, sw)
+                and 480 <= ch <= min(1400, sh)):
             w, h = cw, ch
         self.root.geometry("%dx%d+%d+%d" % (
             w, h, (sw - w) // 2, max(0, (sh - h) // 2 - 20)))
 
         self.root.protocol("WM_DELETE_WINDOW", self.request_quit)
         self._refresh_rules()
+        self._sync_pause_button()
         self._draw_timer()
+
+    def open_settings(self):
+        """设置窗：主题 / 语言 / 番茄钟 / 隐私，低频配置集中在这里。"""
+        old = getattr(self, "_settings_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    old.focus_force()
+                    return
+            except Exception:
+                pass
+
+        win = tk.Toplevel(self.root)
+        self._settings_win = win
+        win.title(tr("设置"))
+        win.configure(bg=self.BG)
+        win.transient(self.root)
+        win.resizable(False, False)
+        if self.badge_img:
+            try:
+                win.iconphoto(True, self.badge_img)
+            except Exception:
+                pass
+
+        f_small = ("Microsoft YaHei", 9)
+        f_tiny = ("Microsoft YaHei", 8)
+        on_soft = soft_accent(self.CORAL, self.CARD)
+
+        head = tk.Frame(win, bg=self.CARD)
+        head.pack(fill="x")
+        tk.Label(head, text=tr("设置"), font=("Microsoft YaHei", 11, "bold"),
+                 bg=self.CARD, fg=self.INK).pack(side="left", padx=16, pady=9)
+        tk.Button(head, text="\u2715", font=("Microsoft YaHei", 10), bg=self.CARD,
+                  fg=self.GRAY, relief="flat", bd=0, padx=8, pady=3,
+                  cursor="hand2", activebackground=self.CARD,
+                  command=win.destroy).pack(side="right", padx=(0, 8))
+        tk.Frame(win, bg=self.BORDER, height=1).pack(fill="x")
+
+        body = tk.Frame(win, bg=self.BG)
+        body.pack(fill="both", expand=True, padx=16, pady=(10, 4))
+
+        counter = [0]
+
+        def field(label):
+            tk.Label(body, text=label, font=f_small, bg=self.BG, fg=self.GRAY,
+                     anchor="w").grid(row=counter[0], column=0, sticky="nw",
+                                      padx=(0, 14), pady=6)
+            box = tk.Frame(body, bg=self.BG)
+            box.grid(row=counter[0], column=1, sticky="w", pady=6)
+            counter[0] += 1
+            return box
+
+        def chip(box, text, var, val, cmd):
+            tk.Radiobutton(box, text=text, variable=var, value=val,
+                           indicatoron=0, font=f_small, padx=9, pady=3,
+                           bg=self.NEUTRAL, fg=self.NEUTRAL_FG,
+                           selectcolor=on_soft, activebackground=self.NEUTRAL_HOVER,
+                           relief="flat", bd=0, cursor="hand2",
+                           command=cmd).pack(side="left", padx=(0, 6))
+
+        # 主题
+        tb = field(tr("主题"))
+        self._theme_var = tk.StringVar(value=self.theme["name"])
+        for _key in THEME_ORDER:
+            chip(tb, theme_label(_key, THEMES[_key]["label"]),
+                 self._theme_var, _key, self.on_theme_change)
+
+        # 语言
+        lb = field(tr("语言"))
+        self._lang_var = tk.StringVar(value=get_lang())
+        for _code in ("zh", "en"):
+            chip(lb, LANG_NAMES.get(_code, _code), self._lang_var, _code,
+                 self.on_language_change)
+
+        # 番茄钟
+        pb = field(tr("番茄钟"))
+        self.pomo_var = tk.BooleanVar(value=self.pomo_enabled)
+        tk.Checkbutton(pb, text=tr("番茄钟周期"), variable=self.pomo_var,
+                       font=f_small, bg=self.BG, fg=self.INK,
+                       activebackground=self.BG, selectcolor=self.CARD,
+                       command=self.on_pomo_toggle).pack(side="left")
+        self.lbl_pomo_hint = tk.Label(
+            pb, text=(tr("到点提醒 · 休息免打扰") if self.pomo_enabled
+                      else tr("关闭时只计时，不打断")),
+            font=f_tiny, bg=self.BG, fg=self.GRAY)
+        self.lbl_pomo_hint.pack(side="left", padx=(8, 0))
+
+        # 时长
+        db = field(tr("时长"))
+        self.focus_min_var = tk.StringVar(value=str(self.pomo_focus_sec // 60))
+        self.break_min_var = tk.StringVar(value=str(self.pomo_break_sec // 60))
+        tk.Label(db, text=tr("专注"), font=f_small, bg=self.BG,
+                 fg=self.INK).pack(side="left", padx=(0, 4))
+        for _var, _hi, _gap in ((self.focus_min_var, 120, 14),
+                                (self.break_min_var, 60, 0)):
+            if _gap:
+                pass
+            _sp = tk.Spinbox(db, from_=1, to=_hi, width=4, font=f_small,
+                             textvariable=_var, command=self.on_pomo_change,
+                             bg=self.INPUT_BG, fg=self.INPUT_FG,
+                             insertbackground=self.INK,
+                             relief="solid", bd=1, justify="center")
+            _sp.pack(side="left")
+            _sp.bind("<FocusOut>", lambda e: self.on_pomo_change())
+            tk.Label(db, text=tr("分"), font=f_small, bg=self.BG,
+                     fg=self.INK).pack(side="left", padx=(3, 14))
+            if _hi == 120:
+                tk.Label(db, text=tr("休息"), font=f_small, bg=self.BG,
+                         fg=self.INK).pack(side="left")
+
+        # 隐私
+        vb = field(tr("隐私"))
+        self.privacy_var = tk.BooleanVar(
+            value=bool(self.cfg["privacy_process_only"]))
+        tk.Checkbutton(vb, text=tr("日志只记进程名（隐藏窗口标题）"),
+                       variable=self.privacy_var, font=f_small,
+                       bg=self.BG, fg=self.INK, activebackground=self.BG,
+                       selectcolor=self.CARD, command=self.on_privacy_change).pack(
+                           anchor="w")
+        lrow = tk.Frame(vb, bg=self.BG)
+        lrow.pack(anchor="w", pady=(3, 0))
+        tk.Label(lrow, text=tr("轮转上限"), font=f_tiny, bg=self.BG,
+                 fg=self.GRAY).pack(side="left", padx=(0, 4))
+        self.log_kb_var = tk.StringVar(value=str(self.cfg["log_max_kb"]))
+        _lsp = tk.Spinbox(lrow, from_=64, to=8192, increment=64, width=6,
+                          textvariable=self.log_kb_var, font=f_tiny,
+                          bg=self.INPUT_BG, fg=self.INPUT_FG,
+                          insertbackground=self.INK, relief="solid",
+                          bd=1, justify="center", command=self.on_log_kb_change)
+        _lsp.pack(side="left")
+        _lsp.bind("<FocusOut>", lambda e: self.on_log_kb_change())
+        tk.Label(lrow, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_tiny,
+                 bg=self.BG, fg=self.GRAY).pack(side="left", padx=(4, 0))
+
+        tk.Frame(win, bg=self.BORDER, height=1).pack(fill="x")
+        foot = tk.Frame(win, bg=self.CARD)
+        foot.pack(fill="x")
+        tk.Button(foot, text=tr("完成"), font=f_small, bg=self.CORAL,
+                  fg=self.ON_PRIMARY, relief="flat", bd=0, padx=18, pady=5,
+                  cursor="hand2", activebackground=self.PRIMARY_HOVER,
+                  command=win.destroy).pack(side="right", padx=12, pady=10)
+
+        def go(fn):
+            def run():
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+                try:
+                    fn()
+                except Exception:
+                    pass
+            return run
+
+        for _txt, _cmd in ((tr("退出"), self.request_quit),
+                           (tr("使用说明"), self.open_manual),
+                           (tr("我的数据"), self.open_stats)):
+            tk.Button(foot, text=_txt, font=f_small, bg=self.CARD,
+                      fg=self.GRAY, relief="flat", bd=0, padx=8, pady=4,
+                      cursor="hand2", activebackground=self.CARD_ALT,
+                      command=go(_cmd)).pack(side="right", padx=(0, 4), pady=10)
+
+        win.update_idletasks()
+        w = win.winfo_reqwidth()
+        try:
+            x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+            y = self.root.winfo_rooty() + 70
+        except Exception:
+            x = y = 120
+        win.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
 
     def _fit_text_widths(self, host=None):
         """按当前语言的实际字宽修正写死的字符宽度。
@@ -2261,11 +2413,9 @@ class FocusGuard:
         c.delete("all")
         shown = min(n, 8)
         for i in range(8):
-            x = 6 + i * 25
-            c.create_oval(x, 5, x + 17, 21,
+            x = 2 + i * 14
+            c.create_oval(x, 3, x + 8, 11,
                           fill=(self.CORAL if i < shown else self.TRACK), outline="")
-            if i < shown:
-                c.create_oval(x + 5, 3, x + 13, 9, fill=self.GREEN, outline="")
         self.lbl_tomato_n.configure(
             text=(tr("%d 个") % n) if n <= 8 else (tr("8 + %d 个") % (n - 8)))
 
@@ -2291,16 +2441,22 @@ class FocusGuard:
             # 未进入专注时显示「本次守护」有效运行时长（排除暂停）
             shown = streak if has_streak else self.watch_elapsed
             sub = tr("连续专注") if has_streak else tr("本次守护")
-            phase = tr("连续专注") if has_streak else tr("守护中")
+            phase = ""
             frac = (shown % span) / span
-            main, color = fmt_clock(shown), self.CORAL
+            main, color = fmt_clock(shown), self.INK   # 正计时用正文色，红色只留给番茄
         if self.paused:
             # 暂停时一切冻结：数字停住、环变灰、明确标注状态
-            color, sub, phase = self.GRAY, tr("已暂停"), tr("已暂停（计时已冻结）")
+            color, sub, phase = self.GRAY, tr("已暂停"), ""
         self._draw_ring(frac, color, main, sub)
         self.lbl_ring_state.configure(text=phase)
         self.lbl_streak.configure(text=fmt_dur(streak))
-        self.lbl_total.configure(text=tr("本次累计专注  %s") % fmt_dur(self.study_total))
+        try:
+            self.lbl_stat_focus.configure(text="%d" % int(self.study_total // 60))
+            self.lbl_stat_distract.configure(
+                text="%d" % int(self.stat_distracted_sec // 60))
+            self.lbl_stat_popup.configure(text="%d" % self.stat_popups)
+        except Exception:
+            pass
         self._draw_tomatoes(self.stat_tomatoes)
 
     # ---------------- 1 秒 UI 计时 / 自适应 ----------------
@@ -2355,53 +2511,22 @@ class FocusGuard:
             pass
 
     def _paint_banner(self, w):
-        """按当前宽度重绘横幅：插画等比铺满居中裁切，文字左右贴边。"""
-        c = self.banner
-        c.delete("all")
+        """重绘品牌条右下角的装饰弧线（纯装饰，不承载信息）。"""
+        c = getattr(self, "banner_decor", None)
+        if c is None:
+            return
         try:
-            from PIL import Image, ImageTk
-            base = getattr(self, "_banner_base", None)
-            if base is None:
-                base = Image.open(BANNER_PNG).convert("RGB")
-                self._banner_base = base       # 缓存解码结果，拖动窗口时不再重复读盘
-            bh = 168
-            ratio = max(w / base.width, bh / base.height)
-            nw = max(1, int(base.width * ratio))
-            nh = max(1, int(base.height * ratio))
-            scaled = base.resize((nw, nh), Image.LANCZOS)
-            left = max(0, (nw - w) // 2)
-            top = max(0, (nh - bh) // 2)
-            tile = scaled.crop((left, top, left + w, top + bh))
-            if self.theme["name"] == "dark":
-                tile = Image.blend(tile, Image.new("RGB", tile.size,
-                                                self.theme["bg"]), 0.42)
-            self._banner_scaled = ImageTk.PhotoImage(tile)
-            c.create_image(0, 0, anchor="nw", image=self._banner_scaled)
-        except Exception:
-            try:
-                if self.banner_img is not None:
-                    c.create_image((w - 620) // 2, 0, anchor="nw",
-                                   image=self.banner_img)
-            except Exception:
-                pass
-        c.create_text(22, 28, text=tr(APP_NAME),
-                      font=("Microsoft YaHei", 17, "bold"),
-                      fill=self.BANNER_INK, anchor="w")
-        c.create_text(22, 54, text=tr("FOCUS GUARD  ·  专注计时"),
-                      font=("Microsoft YaHei", 9), fill=self.BANNER_SUB, anchor="w")
-        c.create_text(w - 22, 30, text=tr("纯本地 · 不截屏 · 不联网"),
-                      font=("Microsoft YaHei", 9), fill=self.BANNER_SUB, anchor="e")
-
-        # 右上角的语言开关：中文界面显示 EN，英文界面显示「中文」，
-        # 给看不懂当前语言的人一条明确的出路（不用先找到设置区）。
-        other = "EN" if not is_en() else "中文"
-        tag = "lang_toggle"
-        c.create_text(w - 22, 54, text=other, anchor="e", tags=(tag,),
-                      font=("Microsoft YaHei", 9, "underline"),
-                      fill=self.BANNER_SUB, activefill=self.BANNER_INK)
-        try:
-            c.tag_bind(tag, "<Button-1>",
-                       lambda e: self.on_language_change("en" if not is_en() else "zh"))
+            c.delete("all")
+            soft = soft_accent(self.CORAL, self.CARD, light=0.76, dark=0.42)
+            mid = soft_accent(self.CORAL, self.CARD, light=0.88, dark=0.58)
+            c.create_arc(-40, -20, 150, 170, start=200, extent=100,
+                         style="arc", outline=soft, width=18)
+            c.create_arc(10, 10, 130, 130, start=200, extent=90,
+                         style="arc", outline=mid, width=6)
+            c.create_oval(150, 4, 158, 12, fill=mix(self.CORAL, self.CARD, 0.55),
+                          outline="")
+            c.create_oval(168, 20, 173, 25, fill=mix(self.CORAL, self.CARD, 0.75),
+                          outline="")
         except Exception:
             pass
 
@@ -2437,8 +2562,12 @@ class FocusGuard:
         save_config(self.cfg)
         self.pomo_phase = "focus"
         self.pomo_elapsed = 0.0
-        self.lbl_pomo_hint.configure(
-            text=tr("到点提醒 · 休息免打扰") if self.pomo_enabled else tr("关闭时只计时，不打断"))
+        try:
+            self.lbl_pomo_hint.configure(
+                text=tr("到点提醒 · 休息免打扰") if self.pomo_enabled
+                else tr("关闭时只计时，不打断"))
+        except Exception:
+            pass
         self.trace(tr("番茄钟周期：") + (tr("开启") if self.pomo_enabled else tr("停用")))
         self._draw_timer()
 
@@ -2535,10 +2664,11 @@ class FocusGuard:
     def _update_footer(self):
         """底部状态统一由计时链刷新，避免 trace 与计时互相覆盖。"""
         try:
+            msg = getattr(self, "_last_trace", "") or tr("日志：focus_log.csv")
+            if len(msg) > 24:
+                msg = msg[:24] + "…"
             self.lbl_footer.configure(
-                text=tr("%s   ·   已运行 %s") % (
-                    getattr(self, "_last_trace", "") or tr("日志：focus_log.csv"),
-                    fmt_clock(self.watch_elapsed)))
+                text=tr("%s   ·   已运行 %s") % (msg, fmt_clock(self.watch_elapsed)))
         except Exception:
             pass
 
@@ -2710,8 +2840,23 @@ class FocusGuard:
             if self.popup is None and d >= self.threshold:
                 self.show_popup(d)
 
+    def _apply_state_style(self):
+        """状态胶囊：浅色底 + 同色圆点 + 左侧 4px 色条。"""
+        try:
+            color = getattr(self, "_state_color", self.GREEN)
+            soft = soft_accent(color, self.CARD, light=0.86, dark=0.74)
+            self.state_pill.configure(bg=soft)
+            self.lbl_state.configure(bg=soft, fg=self.INK)
+            self.state_dot.configure(bg=soft)
+            self.state_dot.itemconfigure("dot", fill=color)
+            self.state_bar.configure(bg=color)
+        except Exception:
+            pass
+
     def _set_state(self, text, reason, color, info, judge_reason):
-        self.lbl_state.configure(text=text, fg=color)
+        self._state_color = color
+        self.lbl_state.configure(text=text)
+        self._apply_state_style()
         self.lbl_reason.configure(text=reason)
         ext = self.last_external
         if ext and ext.get("title"):
@@ -2722,11 +2867,14 @@ class FocusGuard:
         else:
             self.lbl_window.configure(text=tr("当前窗口：—"))
         self.lbl_judge.configure(text=tr("判定：%s") % judge_reason)
-        self.lbl_stats.configure(
-            text=tr("弹窗 %d 次 · 及时回归 %d 次 · 累计分心 %s · 运行 %s") % (
-                self.stat_popups, self.stat_silent,
-                fmt_dur(self.stat_distracted_sec),
-                fmt_dur(self.watch_elapsed)))
+        try:
+            self.lbl_stats.configure(
+                text=tr("弹窗 %d 次 · 及时回归 %d 次 · 累计分心 %s · 运行 %s") % (
+                    self.stat_popups, self.stat_silent,
+                    fmt_dur(self.stat_distracted_sec),
+                    fmt_dur(self.watch_elapsed)))
+        except Exception:
+            pass          # 旧布局的统计行已并入 Hero 三格
         self._draw_timer()
         self.last_state, self.last_reason = text, reason
 
@@ -2941,7 +3089,10 @@ class FocusGuard:
 
     def _refresh_rules(self):
         n = len(self.cfg.get("learned", []))
-        self.lbl_rules.configure(text=tr("已记住 %d 条规则") % n)
+        try:
+            self.lbl_rules.configure(text=(tr("已记住 %d 条规则") % n) if n else "")
+        except Exception:
+            pass
 
     def open_learn_dialog(self, info=None):
         target = info or self.last_external

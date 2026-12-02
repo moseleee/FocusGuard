@@ -60,7 +60,33 @@ t = texts()
 check("有「开始专注」", "开始专注" in t, t[:6])
 check("有「我的数据」", "我的数据" in t)
 check("有「使用说明」", "使用说明" in t)
-check("有「外观与隐私」", "外观与隐私" in t)
+check("有「设置」入口", any(x.strip() == "设置" for x in t), t[:8])
+app.open_settings()
+r.update()
+sw = app._settings_win
+st = []
+
+
+def _win_texts(w):
+    try:
+        v = w.cget("text")
+        if isinstance(v, str) and v:
+            st.append(v)
+    except Exception:
+        pass
+    for c in w.winfo_children():
+        _win_texts(c)
+
+
+_win_texts(sw)
+check("设置窗有主题/语言/隐私",
+      all(k in st for k in ("主题", "语言", "隐私")), st[:10])
+try:
+    sw.destroy()
+except Exception:
+    pass
+app._settings_win = None
+r.update()
 check("有「临时放行」", "临时放行" in t)
 
 # 造一点运行态：计时 + 标签 + 暂停态
@@ -78,19 +104,14 @@ check("lang=en", i18n.get_lang() == "en", i18n.get_lang())
 check("标题是英文", r.title() == "Focus Guard", r.title())
 check("配置已保存", app.cfg.get("lang") == "en", app.cfg.get("lang"))
 t = texts()
-for want in ("Start focus", "My data", "Guide", "Appearance & privacy",
-             "Quick pause", "Mode", "Fix misjudgment", "Session tag"):
-    want = want.strip()
-    if want in ("Mode", "Fix misjudgment"):
-        check("英文文案 %s" % want,
-              any(want == x.strip() for x in t), t[:6])
-        continue
-    check("英文文案 %s" % want, want in t, [x for x in t if "?" in x][:3])
+for want in ("Start focus", "My data", "Guide", "Settings",
+             "Quick pause", "Session tag", "Detection"):
+    check("英文文案 %s" % want, any(want == x.strip() for x in t), t[:8])
 check("中文按钮已消失", "开始专注" not in t)
 check("计时保留", app.study_total == 125.0, app.study_total)
 check("弹窗计数保留", app.stat_popups == 2)
-check("累计时长文案", "Session total" in app.lbl_total.cget("text"),
-      app.lbl_total.cget("text"))
+check("统计格有数值", str(app.lbl_stat_focus.cget("text")).isdigit(),
+      app.lbl_stat_focus.cget("text"))
 check("状态卡英文", app.lbl_state.cget("text") in ("Paused", "Watching", "Idle", "Focused"),
       app.lbl_state.cget("text"))
 check("阈值行英文", "Threshold" in [w.cget("text") for w in app.content.winfo_children()
