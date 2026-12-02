@@ -98,8 +98,8 @@ EN = {
     "专注 · 剩余": "Focus · left",
     "番茄钟 · 休息中": "Pomodoro · break",
     "番茄钟 · 专注中": "Pomodoro · focus",
-    "本次看门": "Session watch",
-    "看门中": "Watching",
+    "本次守护": "Session watch",
+    "守护中": "Watching",
     "已暂停（计时已冻结）": "Paused (timer frozen)",
 
     # ---------- 主界面：状态卡 ----------
@@ -126,7 +126,7 @@ EN = {
     "点「继续专注」恢复，当前不判定分心、不计时": "Press Resume — no checks or timing right now",
     "点「开始专注」启动，当前不判定分心、不计时": "Press Start focus — no checks or timing right now",
     "自身界面，已自动豁免（不会对自己弹窗）": "Own window — exempt (never alerts on itself)",
-    "聚焦窗口已关闭，看门已暂停，请重新锁定目标": "The focus window closed. Watching paused — lock a target again.",
+    "聚焦窗口已关闭，守护已暂停，请重新锁定目标": "The focus window closed. Watching paused — lock a target again.",
     "未知程序": "Unknown app",
     "%s · 已 %s": "%s · %s",
     "弹窗 %d 次 · 及时回归 %d 次 · 累计分心 %s · 运行 %s":
@@ -139,7 +139,7 @@ EN = {
     # ---------- 主界面：按钮行 ----------
     "开始专注": "Start focus",
     "继续专注": "Resume",
-    "暂停看门": "Pause",
+    "暂停守护": "Pause",
     "退出": "Exit",
     "我的数据": "My data",
     "使用说明": "Guide",
@@ -163,7 +163,7 @@ EN = {
         "Quick pause %d min — auto-resumes (no checks meanwhile)",
     "临时放行结束（%s），已%s": "Quick pause ended (%s) — %s",
     "手动恢复": "resumed manually",
-    "自动恢复看门": "watching resumed automatically",
+    "自动恢复守护": "watching resumed automatically",
 
     # ---------- 标签 ----------
     "＋ 新建标签": "+ New tag",
@@ -311,7 +311,7 @@ EN = {
     " 本周专注 ": " This week ",
     "日期": "Date",
     "时段": "Time",
-    "看门": "Watch",
+    "守护": "Watch",
     "分心": "Distracted",
     "番茄": "Tomatoes",
     "备注": "Note",
@@ -358,7 +358,7 @@ EN = {
     "开始": "Start",
     "结束": "End",
     "专注(秒)": "Focus(s)",
-    "看门(秒)": "Watch(s)",
+    "守护(秒)": "Watch(s)",
     "分心(秒)": "Distracted(s)",
     "弹窗": "Popups",
     "及时回归": "Quick returns",
@@ -371,7 +371,7 @@ EN = {
     "开始 (HH:MM)": "Start (HH:MM)",
     "结束 (HH:MM)": "End (HH:MM)",
     "专注时长（分钟）": "Focus (min)",
-    "看门时长（分钟）": "Watch (min)",
+    "守护时长（分钟）": "Watch (min)",
     "分心时长（分钟）": "Distracted (min)",
     "完成番茄（个）": "Tomatoes",
     "格式错误": "Invalid input",
@@ -383,10 +383,10 @@ EN = {
     "数值不能为负数": "Values cannot be negative",
 
     # ---------- 退出 / 启动 ----------
-    "看门已暂停（计时冻结）": "Watching paused (timer frozen)",
-    "开始专注，看门已启动": "Focus started — watching",
-    "看门已继续": "Watching resumed",
-    "退出，看门时长 %s，累计专注 %s，番茄 %d 个，已静默入库":
+    "守护已暂停（计时冻结）": "Watching paused (timer frozen)",
+    "开始专注，守护已启动": "Focus started — watching",
+    "守护已继续": "Watching resumed",
+    "退出，守护时长 %s，累计专注 %s，番茄 %d 个，已静默入库":
         "Exit — watched %s, focused %s, %d tomatoes, saved silently",
     "已经有一个%s在运行了。\n请查看任务栏或已打开的窗口。":
         "%s is already running.\nCheck the taskbar or the open window.",

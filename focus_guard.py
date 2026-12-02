@@ -328,7 +328,7 @@ DEFAULT_CONFIG = {
     "version": 1,
     "threshold": DISTRACT_THRESHOLD,
     "poll": POLL_INTERVAL,
-    "pomo_enabled": False,       # 番茄钟周期默认关闭，沿用纯看门模式
+    "pomo_enabled": False,       # 番茄钟周期默认关闭，沿用纯守护模式
     "pomo_focus_min": POMO_FOCUS_MIN,
     "pomo_break_min": POMO_BREAK_MIN,
     "win_w": 0,                 # 0 = 未设置，使用内容自适应尺寸
@@ -1691,7 +1691,7 @@ class FocusGuard:
             self._resume_streak()
         log_event("quick_pause_end", "", used)
         self.trace(tr("临时放行结束（%s），已%s") % (
-            fmt_dur(used), tr("手动恢复") if manual else tr("自动恢复看门")))
+            fmt_dur(used), tr("手动恢复") if manual else tr("自动恢复守护")))
         try:
             winsound.MessageBeep(winsound.MB_OK)
         except Exception:
@@ -1730,7 +1730,7 @@ class FocusGuard:
                     activebackground=self.SUCCESS_HOVER)
             else:
                 self.btn_pause.configure(
-                    text=tr("暂停看门"), bg=self.CORAL, fg=self.ON_PRIMARY,
+                    text=tr("暂停守护"), bg=self.CORAL, fg=self.ON_PRIMARY,
                     state="normal", activebackground=self.PRIMARY_ACTIVE)
         except Exception:
             pass
@@ -2288,10 +2288,10 @@ class FocusGuard:
             main, sub, color = fmt_clock(left), tr("专注 · 剩余"), self.CORAL
             phase = tr("番茄钟 · 专注中")
         else:
-            # 未进入专注时显示「本次看门」有效运行时长（排除暂停）
+            # 未进入专注时显示「本次守护」有效运行时长（排除暂停）
             shown = streak if has_streak else self.watch_elapsed
-            sub = tr("连续专注") if has_streak else tr("本次看门")
-            phase = tr("连续专注") if has_streak else tr("看门中")
+            sub = tr("连续专注") if has_streak else tr("本次守护")
+            phase = tr("连续专注") if has_streak else tr("守护中")
             frac = (shown % span) / span
             main, color = fmt_clock(shown), self.CORAL
         if self.paused:
@@ -2318,7 +2318,7 @@ class FocusGuard:
                 else:
                     self._update_quick_label()
             if not self.paused:
-                # 只在运行时累计：暂停期间不计时，进度环 / 已运行 / 看门时长全部冻结
+                # 只在运行时累计：暂停期间不计时，进度环 / 已运行 / 守护时长全部冻结
                 self.watch_elapsed += delta
                 if self.pomo_enabled:
                     # 番茄钟按墙上时间走：当前看的是哪个窗口都照常倒计时
@@ -2591,7 +2591,7 @@ class FocusGuard:
         self.distract_info = None
 
     def check(self):
-        """轮询入口：任何异常都必须重新调度，否则看门狗静默停摆。"""
+        """轮询入口：任何异常都必须重新调度，否则守护进程静默停摆。"""
         try:
             self._check_once()
         except Exception:
@@ -2680,7 +2680,7 @@ class FocusGuard:
         elif state == "focus_lost":
             self._freeze_distract()
             self._freeze_streak(now)
-            self._set_state(tr("目标已丢失"), tr("聚焦窗口已关闭，看门已暂停，请重新锁定目标"),
+            self._set_state(tr("目标已丢失"), tr("聚焦窗口已关闭，守护已暂停，请重新锁定目标"),
                             self.ORANGE, info, reason)
         elif state == "study":
             if self.distract_start is not None or self.distract_accum > 0:
@@ -3375,7 +3375,7 @@ class FocusGuard:
         tablef.pack(fill="both", expand=True, padx=16, pady=(0, 6))
         cols = ("date", "span", "tag", "study", "watch", "distract",
                 "tomato", "note", "source")
-        heads = (tr("日期"), tr("时段"), tr("标签"), tr("专注"), tr("看门"), tr("分心"),
+        heads = (tr("日期"), tr("时段"), tr("标签"), tr("专注"), tr("守护"), tr("分心"),
                  tr("番茄"), tr("备注"), tr("来源"))
         # 宽度按英文表头留足，且设 minwidth：窗口变窄时不再把表头挤成省略号
         widths = (100, 106, 84, 82, 84, 88, 78, 168, 62)
@@ -3756,7 +3756,7 @@ class FocusGuard:
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
-                w.writerow([tr("日期"), tr("开始"), tr("结束"), tr("专注(秒)"), tr("看门(秒)"),
+                w.writerow([tr("日期"), tr("开始"), tr("结束"), tr("专注(秒)"), tr("守护(秒)"),
                             tr("分心(秒)"), tr("弹窗"), tr("及时回归"), tr("番茄"), tr("标签"),
                             tr("备注"), tr("来源")])
                 for r in rows:
@@ -3774,7 +3774,7 @@ class FocusGuard:
             messagebox.showerror(tr("导出失败"), tr("无法写入 CSV"), parent=self._stats_win)
 
     def _session_dialog(self, rec, title):
-        """非阻塞编辑对话框：不 wait_window / 不 grab 主循环，看门与计时照常跑。"""
+        """非阻塞编辑对话框：不 wait_window / 不 grab 主循环，守护与计时照常跑。"""
         # 上一轮对话框可能随「我的数据」窗口一起被销毁，此时布尔锁不会自己复位，
         # 继续用它挡新对话框就会表现为「点了没反应」。以窗口是否真实存在为准。
         old = getattr(self, "_dlg", None)
@@ -3817,7 +3817,7 @@ class FocusGuard:
         fields = [
             (tr("日期 (YYYY-MM-DD)"), "date"), (tr("开始 (HH:MM)"), "start"),
             (tr("结束 (HH:MM)"), "end"), (tr("专注时长（分钟）"), "study_min"),
-            (tr("看门时长（分钟）"), "watch_min"), (tr("分心时长（分钟）"), "distract_min"),
+            (tr("守护时长（分钟）"), "watch_min"), (tr("分心时长（分钟）"), "distract_min"),
             (tr("完成番茄（个）"), "tomatoes"), (tr("备注"), "note"),
         ]
         for i, (label, key) in enumerate(fields):
@@ -3902,21 +3902,21 @@ class FocusGuard:
             if self.streak_frozen is None:
                 self.streak_frozen = ((now - self.study_since)
                                       if self.study_since is not None else 0.0)
-            self.trace(tr("看门已暂停（计时冻结）"))
+            self.trace(tr("守护已暂停（计时冻结）"))
         else:
             if not self._started:
                 self._started = True
                 self.session_start_wall = datetime.datetime.now()
-                self.trace(tr("开始专注，看门已启动"))
+                self.trace(tr("开始专注，守护已启动"))
             else:
-                self.trace(tr("看门已继续"))
+                self.trace(tr("守护已继续"))
             if self.streak_frozen is not None:
                 self.study_since = ((now - self.streak_frozen)
                                     if self.streak_frozen > 0 else None)
                 self.streak_frozen = None
         try:
             self.lbl_state.configure(
-                text=(tr("已暂停") if self.paused else tr("看门中")),
+                text=(tr("已暂停") if self.paused else tr("守护中")),
                 fg=(self.GRAY if self.paused else self.GREEN))
             self.lbl_reason.configure(
                 text=(tr("点「继续专注」恢复") if self.paused else ""))
@@ -3951,7 +3951,7 @@ class FocusGuard:
         # 静默退出：不弹「本次专注报告」，只把数据落盘（日志 + sessions.json）
         log_event("session_end", "", total)
         self._save_session(total)
-        self.trace(tr("退出，看门时长 %s，累计专注 %s，番茄 %d 个，已静默入库") % (
+        self.trace(tr("退出，守护时长 %s，累计专注 %s，番茄 %d 个，已静默入库") % (
             fmt_dur(total), fmt_dur(self.study_total), self.stat_tomatoes))
         try:
             self.root.destroy()
