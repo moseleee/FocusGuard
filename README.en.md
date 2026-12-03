@@ -14,7 +14,7 @@
 
 Windows 10 / 11 · Python 3.10+ (source only) · MIT License
 
-> The application UI is currently in Chinese. This document describes every feature in English; the button names are given in Chinese with an English gloss.
+The interface is bilingual: switch between 中文 and English with the globe button in the header.
 
 ---
 
@@ -40,21 +40,30 @@ The trade-off: it cannot distinguish a lecture video from an anime episode on th
 | Temporary pass | 5 / 10 / 15 / 30 min presets plus custom 1–180 min; resumes automatically when time is up |
 | Session tags | built-in 论文 / 复习 / 阅读 / 尽调 (paper / revision / reading / due diligence), fully editable; filter and stack statistics by tag |
 | My data | session list (edit / delete / backfill), weekly / monthly / all-time totals, 30-day bar chart, CSV export |
-| Four themes | Warm Paper / Night / Mint / Mist Blue; applied instantly and remembered |
+| Six themes | Warm Paper / Amber Lantern / Sepia Parchment / Mint / Mist Blue / Night; applied instantly and remembered |
+| Backdrop | One illustration per theme drawn behind the content; cards float above it and it takes no layout height — scroll to the bottom to see the whole desk |
+| Card opacity | 50%–100% (default 70%), how much of the backdrop shows through the cards |
+| Tunable | Seven collapsible groups: distraction threshold (3 / 5 / 8 / 10 s or custom), alert cooldown, daily pomodoro goal, sound, minimize after start, font size, clock elapsed / remaining, card opacity |
 | Bilingual UI | Chinese / English switch; timers and records survive the switch; full guide in both languages |
 | Log redaction | process name only by default; window titles are written as `[title hidden]` |
 | Log rotation | over the size limit the log is archived to `.1` / `.2` / `.3`, three kept |
 | Built-in manual | 16 chapters compiled into the EXE, so one exe file is self-documenting |
+
+<img src="docs/screenshots/main-warm-en.png" width="440" alt="Focus Guard main window">
+
+*Warm theme, card opacity 70%, illustration behind the whole window*
 
 Interface layout (text sketch; the annotated version is chapter 3 of `使用说明.html`, in Chinese):
 
 ```
 ┌──────────────────────────────────────────────────┐
 │ Focus Guard · local only · no screenshots        │
-│            My data  Guide  Exit  Settings (right)│
+│                [🌐 EN ▾] │ Settings My data Guide│
 ├──────────────────────────────────────────────────┤
 │ ●Watching  streak 12:30       24:31  24 │ 0 │ 0  │
 │ streak     [Pause] [This counts as study] ●●○○   │
+│ ─────────────────────────────────────────────    │
+│ Pomodoro  ☐ cycles  Focus[25]m  Break[5]m        │
 │ current window / verdict (two small lines)        │
 ├──────────────────────────────────────────────────┤
 │ Quick pause  5 10 15 30 min  custom[20]  start   │
@@ -64,11 +73,31 @@ Interface layout (text sketch; the annotated version is chapter 3 of `使用说�
 │ Detection  Smart  Focus mode            Rules     │
 │ Target: none  Lock  Change  Clear                 │
 ├──────────────────────────────────────────────────┤
-│ running 00:12 · threshold 5 s · every 2 s v1.1.1 │
+│ running 00:12 · threshold 5 s · every 2 s v1.2.0 │
 └──────────────────────────────────────────────────┘
 ```
 
-Theme, language, pomodoro and log privacy live in **Settings** (top-right), off the first screen.
+**Language** is the globe button in the header, not a settings row. The **pomodoro and its lengths** sit under the clock, because they are part of the timer. **Theme and log privacy** live in the **Settings** popup, which can be dragged anywhere. There is no separate Exit button — the window's ✕ does that.
+
+---
+
+## Screenshots
+
+**Main window** — warm on the left, dark on the right. The illustration sits at the very bottom of the window and the cards float on it; how much shows through is up to *Card opacity*.
+
+<img src="docs/screenshots/main-warm-en.png" width="300" alt="Warm theme"> <img src="docs/screenshots/main-dark-en.png" width="300" alt="Dark theme">
+
+**Settings** — seven collapsible groups: distraction threshold and cooldown, pomodoro, alerts, startup, interface, appearance (six themes, backdrop art, card opacity), privacy.
+
+<img src="docs/screenshots/settings-en.png" width="300" alt="Settings">
+
+**My data** — today and this week, a daily stacked chart, and the session table (editable, back-fill, CSV export).
+
+<img src="docs/screenshots/data-en.png" width="600" alt="My data">
+
+**Distraction alert** — a topmost card in the middle of the screen once you stay away past the threshold.
+
+<img src="docs/screenshots/alert-en.png" width="400" alt="Distraction alert">
 
 ---
 
@@ -138,7 +167,7 @@ Design details:
 | OCR / content recognition | ❌ reads the window title string only |
 | Connect to the network | ❌ no network requests at all |
 | Upload / telemetry | ❌ no account, no usage reports |
-| Log window titles | ⚠️ redacted by default, process name only; can be turned off in Settings |
+| Log window titles | ⚠️ redacted by default, process name only; can be turned off in Settings → Privacy |
 
 Redaction is the default because window titles often carry paper titles, client names or file names. The log keeps entries like `WINWORD.EXE`.
 
@@ -160,7 +189,7 @@ Everything lives next to the program (next to the EXE in packaged mode) as plain
 
 ## Configuration
 
-Everything exposed in the UI is under **Settings** (top-right). For keys without a UI entry, quit the app and edit `config.json`:
+Everything exposed in the UI is reachable from the top-right corner (language button, Settings popup) or the timer card (pomodoro). For keys without a UI entry, quit the app and edit `config.json`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -196,7 +225,7 @@ Then double-click `build_exe.bat`, or run:
   --hidden-import PIL._tkinter_finder focus_guard.py
 ```
 
-The result is `dist/FocusGuard.exe` (about 18 MB). The build script first regenerates `manual.py` / `manual_en.py` from the HTML sources.
+The result is `dist/FocusGuard.exe` (about 18.5 MB). The build script first regenerates `manual.py` / `manual_en.py` from the HTML sources.
 
 ---
 
@@ -204,7 +233,7 @@ The result is `dist/FocusGuard.exe` (about 18 MB). The build script first regene
 
 ```
 FocusGuard/
-├── focus_guard.py        main program (single file, ~3900 lines)
+├── focus_guard.py        main program (single file, ~6300 lines)
 ├── i18n.py               UI strings (Chinese / English) and language switching
 ├── manual.py             built-in manual, Chinese (generated, do not edit)
 ├── manual_en.py          built-in manual, English (generated, do not edit)

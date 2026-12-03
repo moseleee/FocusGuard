@@ -61,9 +61,14 @@ check("有「开始专注」", "开始专注" in t, t[:6])
 check("有「我的数据」", "我的数据" in t)
 check("有「使用说明」", "使用说明" in t)
 check("有「设置」入口", any(x.strip() == "设置" for x in t), t[:8])
+check("有「退出」入口（应已删除）", not any(x.strip() == "退出" for x in t), t[:8])
+check("顶栏有语言按钮", app.lang_btn.winfo_exists() and
+      app.lbl_lang.cget("text") == "中文", app.lbl_lang.cget("text"))
 app.open_settings()
 r.update()
 sw = app._settings_win
+check("设置窗有系统标题栏（可拖动）",
+      not sw.overrideredirect(), sw.overrideredirect())
 st = []
 
 
@@ -79,8 +84,9 @@ def _win_texts(w):
 
 
 _win_texts(sw)
-check("设置窗有主题/语言/隐私",
-      all(k in st for k in ("主题", "语言", "隐私")), st[:10])
+check("设置窗分外观/隐私两类",
+      all(k in st for k in ("外观", "隐私")), st[:10])
+check("设置窗不再放语言入口", "语言" not in st, st[:10])
 try:
     sw.destroy()
 except Exception:
@@ -104,6 +110,8 @@ check("lang=en", i18n.get_lang() == "en", i18n.get_lang())
 check("标题是英文", r.title() == "Focus Guard", r.title())
 check("配置已保存", app.cfg.get("lang") == "en", app.cfg.get("lang"))
 t = texts()
+check("英文语言按钮", app.lbl_lang.cget("text") == "EN",
+      app.lbl_lang.cget("text"))
 for want in ("Start focus", "My data", "Guide", "Settings",
              "Quick pause", "Session tag", "Detection"):
     check("英文文案 %s" % want, any(want == x.strip() for x in t), t[:8])

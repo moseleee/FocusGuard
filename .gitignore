@@ -29,6 +29,14 @@ _*.bat
 
 # AI 原始素材（带生成水印，仓库只放裁剪后的成品）
 assets/Wide_horizontal_flat_vector_*.png
+# 插画原始大图（成品在 assets/backgrounds/，那部分要进仓库）
+art-src/
+
+# 设计稿（本地留档，不进仓库）
+docs/design/
+
+# 发布材料草稿（内容落到 CHANGELOG / README 后即删）
+docs/release-draft-*.md
 
 # 编辑器 / 系统
 .vscode/

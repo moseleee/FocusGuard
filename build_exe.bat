@@ -32,7 +32,7 @@ if exist "tools\sync_manual.py" (
   if errorlevel 1 goto FAIL
 )
 
-"%PY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name FocusGuard --icon focus_guard.ico --add-data "assets/banner.png;assets" --add-data "assets/tomato_badge.png;assets" --hidden-import manual --hidden-import manual_en --hidden-import i18n --hidden-import PIL.Image --hidden-import PIL.ImageTk --hidden-import PIL._tkinter_finder "%APP%"
+"%PY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name FocusGuard --icon focus_guard.ico --add-data "assets/banner.png;assets" --add-data "assets/tomato_badge.png;assets" --add-data "assets/backgrounds;assets/backgrounds" --hidden-import manual --hidden-import manual_en --hidden-import i18n --hidden-import PIL.Image --hidden-import PIL.ImageTk --hidden-import PIL._tkinter_finder "%APP%"
 if errorlevel 1 goto FAIL
 copy /y "dist\FocusGuard.exe" "FocusGuard.exe" >nul
 if errorlevel 1 goto FAIL

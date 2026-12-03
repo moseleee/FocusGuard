@@ -11,7 +11,7 @@ MANUAL_HTML_EN = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Focus Guard 1.1.1 · Guide</title>
+<title>Focus Guard 1.2.0 · Guide</title>
 <style>
 :root{
   --bg:#15161a; --panel:#1b1d22; --card:#22252b; --card2:#272b32;
@@ -247,7 +247,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
       <span class="chip">Starts paused on purpose</span>
       <span class="chip">5-second threshold</span>
       <span class="chip">UI in Chinese and English</span>
-      <span class="chip">v1.1.1 · 2026-12-01</span>
+      <span class="chip">v1.2.0 · 2026-12-03</span>
     </div>
   </header>
 
@@ -288,13 +288,14 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
   <section id="s3">
     <h2><span class="num">03</span>The main window</h2>
-    <p class="lead">Everything you need at a glance sits in the first screen — status, clock, the three numbers and one main button. Low-frequency settings (theme, language, pomodoro, log privacy) moved into <b>Settings</b> in the top-right corner.</p>
+    <p class="lead">Everything you need at a glance sits in the first screen — status, clock, the three numbers and one main button. The pomodoro timer sits right under the clock, because it <em>is</em> the timer's unit. Only low-frequency settings (theme, log privacy) live in the <b>Settings</b> popup.</p>
     <table>
       <thead><tr><th>Area</th><th>What it shows</th></tr></thead>
       <tbody>
-        <tr><td>Header</td><td>App name and tagline; <b>My data</b>, <b>Guide</b>, <b>Exit</b> and <b>Settings</b> in the top-right corner</td></tr>
+        <tr><td>Header</td><td>App name and tagline; in the top-right corner a <b>language button</b> (globe icon + current language), then <b>Settings</b>, <b>My data</b> and <b>Guide</b>. There is no separate Exit button — the window's ✕ does that</td></tr>
         <tr><td>Hero card</td><td>Status pill (Paused / Watching / On break / Distracted), the focus streak, the big clock, and three numbers on the right: focus minutes, distracted minutes, reminders</td></tr>
         <tr><td>Action row</td><td>The one main button, “This counts as study”, and the tomato dots</td></tr>
+        <tr><td>Timer band</td><td>Inside the same card, under the actions: the pomodoro switch plus the focus / break lengths. Cancelled when the pomodoro is off</td></tr>
         <tr><td>Info lines</td><td>The window being watched and the verdict — two small lines, no card around them</td></tr>
         <tr><td>Quick pause</td><td>5 / 10 / 15 / 30 minutes, a custom value, Start break and Resume now</td></tr>
         <tr><td>Session tag</td><td>The tag attached to this session's record; add, rename or delete tags</td></tr>
@@ -440,9 +441,33 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
   <section id="s13">
     <h2><span class="num">13</span>Settings, appearance, privacy</h2>
-    <p class="lead">Theme, language, pomodoro, log privacy and log rotation live in one place: <b>Settings</b>, in the top-right corner. Everything applies immediately and is saved locally.</p>
-    <p><b>Theme</b> — four palettes: Warm, Night, Mint, Blue. Switching never touches your data.</p>
-    <p><b>Language</b> — 中文 or English. The window rebuilds itself in place; timers, verdicts, tags and statistics survive the switch. The language row is in the same Settings window; switching also reopens Settings in the new language so you can keep going.</p>
+    <p class="lead">Settings come in two places that match what they affect: the <b>pomodoro lengths</b> (a timer unit) live in the timer card; everything else — <b>detection</b>, <b>alerts</b>, <b>startup</b>, <b>interface</b>, <b>appearance</b> and <b>log privacy</b> — lives in the small <b>Settings</b> window in the top-right corner.</p>
+    <p><b>Settings window</b> — click <b>Settings</b> and a small window opens with seven groups: <b>Detection</b>, <b>Pomodoro</b>, <b>Alerts</b>, <b>Startup</b>, <b>Interface</b>, <b>Appearance</b> (the six themes) and <b>Privacy</b> (log titles, rotation limit). It has its own title bar and <b>can be dragged anywhere on screen</b>, including over the main window; it is not pinned to a corner. Click a group name to expand or collapse it; a collapsed group shows its current value on the right (e.g. “Standard · Elapsed”), so you do not have to open it to know where things stand. Only <b>Detection</b> starts expanded — it is the one place that explains why a popup appeared. Several groups can be open at once, and that state is remembered. Everything applies immediately — there is no Save or Done button. <b>Restore defaults</b> (bottom left) resets these settings without touching your language, window size, tags or the rules you have taught it.</p>
+
+    <table>
+      <thead><tr><th>Group</th><th>Setting</th><th>What it does</th><th>Range · default</th></tr></thead>
+      <tbody>
+        <tr><td>Detection</td><td>Distraction after</td><td>How long you must be away from the study window before it counts as distraction</td><td>3 / 5 / 8 / 10 s, or custom 2–60 · default 5 s</td></tr>
+        <tr><td>Detection</td><td>Cooldown</td><td>Optional: after one popup, the same window stays quiet for this long</td><td>on / off · default off (off = alert every time)</td></tr>
+        <tr><td>Pomodoro</td><td>Daily goal</td><td>How many pomodoros you aim for today; the timer card shows <code>2 / 4</code></td><td>0–20 · default 4, <code>0</code> = no goal</td></tr>
+        <tr><td>Alerts</td><td>Sound</td><td>One beep on a distraction nudge and one at the end of a pomodoro; “Preview” plays it</td><td>on / off · default on</td></tr>
+        <tr><td>Startup</td><td>Minimize after start</td><td>Hitting Start focus sends the window to the taskbar, so you leave it and get to work</td><td>on / off · default off</td></tr>
+        <tr><td>Interface</td><td>Font size</td><td>Three sizes for the main window only; the settings window, My data and the guide keep their own size</td><td>Compact / Standard / Large · default Standard</td></tr>
+        <tr><td>Interface</td><td>Clock</td><td>Whether the big clock counts up (elapsed) or down (remaining) within a pomodoro phase</td><td>Elapsed / Remaining · default Elapsed</td></tr>
+        <tr><td>Appearance</td><td>Backdrop art</td><td>Theme illustration behind the content, off returns to a plain background</td><td>on / off · default on</td></tr>
+        <tr><td>Appearance</td><td>Card opacity</td><td>How much of the backdrop shows through the cards; lower = more see-through</td><td>50%–100% · default 70%</td></tr>
+      </tbody>
+    </table>
+
+    <p><b>How precise is detection?</b> The app reads the foreground window every <b>2 seconds</b>; that interval is not configurable yet. So a 3-second setting actually fires at about <b>4 seconds</b> (the 2-second check has not crossed it, the 4-second one has), while 5 seconds is exact. A shorter interval would be more responsive but cost more battery.</p>
+    <p><b>Cooldown</b> is optional and <b>off</b> by default, so every distraction raises a popup. Switch it on and the same window goes quiet for the next N minutes (5 by default, 1–30) after one popup.</p>
+    <p>Cooldown only reduces interruptions; it never changes the record. Within the cooldown, another distraction in the same window raises no popup, no count and no sound, but the distracted time still accrues — the minutes in My data stay honest.</p>
+    <p><b>Theme</b> — six palettes: Warm, Amber, Parchment, Mint, Blue, Night. <b>Amber</b> is a low-blue warm paper with an amber accent, easier on the eyes for long reading sessions; <b>Parchment</b> is older and deeper, sepia on aged paper. Switching never touches your data.</p>
+    <p><b>Backdrop art</b> — each theme carries one illustration, drawn underneath the content: a tomato reading at a desk on Warm, a lamp over stacked books on Amber, an inkwell and quill on Parchment, a plant on the windowsill on Mint, a rainy window with coffee on Blue, a moonlit desk on Night. It is scaled to the window width and sits in the lower half, its top edge fading into the paper, so there is no hard strip line. It <b>takes no layout height</b> (the old 190 px desk strip used to squeeze the content and force scrolling): the cards float above it and its paper texture shows through the gaps. Scroll to the bottom and the whole desk corner appears — tomato, lamp, plant.</p>
+    <p>The cards themselves can be dialled in under <b>Settings → Appearance → Card opacity</b>: 50%–100%, default <b>70%</b>. Lower blends the cards into the illustration; higher keeps the text crisp. The main window follows while you drag. Turn the illustration off under <b>Backdrop art</b> to return to a plain background; the images ship inside the program and nothing is read from disk.</p>
+    <p>When the content does not fit at once, a <b>slim scrollbar</b> appears on the right and the mouse wheel works too; it hides itself when everything fits. Window height is capped at the <b>available screen height</b> (minus the taskbar), so the window <b>never runs off screen</b>.</p>
+    <p><b>Language</b> — the globe button in the header. It shows the current language (中文 / EN) and opens a two-item menu written in each language's own words, with a tick on the active one. The window rebuilds itself in place; timers, verdicts, tags and statistics survive the switch. Settings reopens in the new language if it was open.</p>
+    <p><b>Pomodoro</b> — not in Settings. Tick “Pomodoro cycles” in the timer band, then set the focus / break minutes. Both boxes stay editable whether or not the pomodoro is on: type a number, use the arrows, or press Enter — it applies and is remembered right away (focus 1–120 min, break 1–60 min; out-of-range input snaps back to the limit). Values set while the pomodoro is off are kept and used once you tick it. With it off the hint reads “Timer only”.</p>
     <p><b>Log privacy</b> — when “Log process name only” is ticked (the default), window titles are written to the log as <code>[title hidden]</code>. Only the process name is kept. Turn it off only if you do not mind document names landing in <code>focus_log.csv</code>.</p>
     <p><b>Rotation</b> — when a log passes the size limit (512 KB by default), it is archived as <code>.1</code>, <code>.2</code>, <code>.3</code> instead of being deleted, so today's data is never lost.</p>
   </section>
@@ -498,7 +523,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
   <section id="s16">
     <h2><span class="num">16</span>Version and building</h2>
-    <p class="lead">1.1.1 — renamed. The app is now called <b>专注守卫</b> in Chinese; the English name is still <b>Focus Guard</b>. Window title, banner, dialogs and the built-in guide all use the new name. Nothing else changed: your config, records and tags are read as before, so there is nothing to re-set.</p>
+    <p class="lead">1.2.0 — the illustration now sits behind the whole window instead of in a strip at the bottom: cards float on it and you can choose how much it shows through (<b>Settings → Appearance</b>). Alert cooldown became a switch and is <b>off by default</b>. The layout was also rebuilt so status, clock and the main action fit on one screen. Your config, records and tags are read as before — nothing to re-set.</p>
     <p>Run from source:</p>
     <ul>
       <li><code>python focus_guard.py</code> — GUI (use <code>pythonw.exe</code> on Windows for no console)</li>

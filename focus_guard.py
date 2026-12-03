@@ -11,7 +11,7 @@
   2. 四层判定：自身豁免 -> 聚焦模式 -> 精确白名单 -> 标题/站点内容规则。
   3. 聚焦模式：锁定某一个窗口，离开它就计分心；目标关闭时暂停并提示。
   4. 「这一刻算学习」：误判时一键把当前窗口写进 config.json，越用越准。
-  5. 番茄钟（默认关闭）、临时放行、会话标签、我的数据统计、四套主题。
+  5. 番茄钟（默认关闭）、临时放行、会话标签、我的数据统计、六套主题。
   6. 日志默认脱敏：只记进程名，窗口标题写成 [标题已隐藏]，适合处理敏感材料。
 
 隐私与能力边界（重要）：
@@ -42,7 +42,6 @@ import ctypes
 import ctypes.wintypes as wt
 import datetime
 import shutil
-import threading
 import traceback
 
 import tkinter as tk
@@ -214,7 +213,7 @@ if not os.path.isdir(ASSET_DIR):      # 兼容「EXE 旁边直接放 assets」�
     ASSET_DIR = os.path.join(APP_DIR, "assets")
 
 APP_NAME = APP_NAME_ZH      # 中文名由 i18n.APP_NAME_ZH 决定，改名只改那一处
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 
 LOG_FILE = os.path.join(APP_DIR, "focus_log.csv")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -224,6 +223,19 @@ APP_LOG = os.path.join(APP_DIR, "app.log")
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 BANNER_PNG = os.path.join(ASSET_DIR, "banner.png")
 BADGE_PNG = os.path.join(ASSET_DIR, "tomato_badge.png")
+
+# ---------- 底部「书桌带」插画（每套主题一张，1320×880 JPEG，合计约 0.66 MB）----------
+BG_ART_DIR = os.path.join(ASSET_DIR, "backgrounds")
+BG_ART_FILES = {
+    "warm": "bg_warm.jpg", "amber": "bg_amber.jpg", "parchment": "bg_parchment.jpg",
+    "mint": "bg_mint.jpg", "blue": "bg_mist.jpg", "dark": "bg_dark.jpg",
+}
+# 竖向取景焦点：按每张插画里「书桌 / 主体」所在位置标定（0=顶端，1=底端）
+BG_ART_FOCUS = {"warm": 0.74, "amber": 0.70, "parchment": 1.00,
+                "mint": 0.70, "blue": 0.78, "dark": 0.80}
+ART_BOTTOM_GAP = 220        # 内容底部给底图留的透气高度（px），滚到底能露出插画下半部
+ART_FADE_H = 96             # 清晰图层顶部向氛围层过渡的渐隐高度（px）
+ART_VEIL = 0.20             # 氛围层（整页模糊底）与主题底色的混合比例
 SELF_PID = os.getpid()
 
 # ==================== 外观主题（语义色板） ====================
@@ -349,8 +361,38 @@ THEMES = {
         "popup_alt_bg": "#f2d6d2", "popup_alt_fg": "#782a23",
         "tag_palette": ["#4a72c4", "#4b9d7e", "#4f9aa8", "#dc9a3c", "#7c6bb0", "#d1584c"],
     }),
+    "amber": _mk_theme("amber", "纸灯 · 暖黄", **{
+        "bg": "#f3e9cd", "card": "#fcf6e4", "card_alt": "#f8efd8",
+        "border": "#e0cfac", "ink": "#3a3226", "muted": "#7f7458",
+        "faint": "#8f8467", "primary": "#a45b20", "primary_hover": "#91501c",
+        "primary_active": "#7d4417", "on_primary": "#fff8ea",
+        "success": "#577a3b", "success_hover": "#496632", "danger": "#b04b34",
+        "warn": "#a47311", "teal": "#437a6b", "track": "#e9dab6",
+        "neutral": "#eddfbd", "neutral_hover": "#e2d1a9", "neutral_fg": "#483f2f",
+        "input_bg": "#fffdf3", "input_fg": "#3b3327", "list_sel": "#8a5814",
+        "chart_dim": "#e4cba0", "banner_ink": "#6a4718", "banner_sub": "#8d7040",
+        "popup_bg": "#a8471f", "popup_fg": "#fdf3e2", "popup_sub": "#ffdca6",
+        "popup_btn_bg": "#fbf1dd", "popup_btn_fg": "#8f3717",
+        "popup_alt_bg": "#eed3b8", "popup_alt_fg": "#6c2d12",
+        "tag_palette": ["#a45b20", "#577a3b", "#437a6b", "#b04b34", "#8a6a2c", "#a3576a"],
+    }),
+    "parchment": _mk_theme("parchment", "旧页 · 羊皮纸", **{
+        "bg": "#ecdcbe", "card": "#f9f0da", "card_alt": "#f3e6ca",
+        "border": "#d3ba90", "ink": "#3d3227", "muted": "#7f6a47",
+        "faint": "#947858", "primary": "#83531f", "primary_hover": "#73471a",
+        "primary_active": "#623c16", "on_primary": "#faf1de",
+        "success": "#546d33", "success_hover": "#475d2b", "danger": "#a4452f",
+        "warn": "#a5741d", "teal": "#4d6f63", "track": "#e0cda2",
+        "neutral": "#e6d5ae", "neutral_hover": "#d8c199", "neutral_fg": "#473a28",
+        "input_bg": "#fbf3e2", "input_fg": "#3e3328", "list_sel": "#6b4217",
+        "chart_dim": "#d4ba8e", "banner_ink": "#5a3c1b", "banner_sub": "#876a43",
+        "popup_bg": "#9a4429", "popup_fg": "#fdf5e6", "popup_sub": "#ffdcb2",
+        "popup_btn_bg": "#f9efda", "popup_btn_fg": "#84351b",
+        "popup_alt_bg": "#e6c9ae", "popup_alt_fg": "#632912",
+        "tag_palette": ["#83531f", "#546d33", "#4d6f63", "#a4452f", "#9a7030", "#8a5560"],
+    }),
 }
-THEME_ORDER = ("warm", "dark", "mint", "blue")
+THEME_ORDER = ("warm", "amber", "parchment", "mint", "blue", "dark")
 DEFAULT_TAGS = TAGS_BY_LANG["zh"]
 
 DEFAULT_CONFIG = {
@@ -363,14 +405,29 @@ DEFAULT_CONFIG = {
     "win_w": 0,                 # 0 = 未设置，使用内容自适应尺寸
     "win_h": 0,
     "stats_period": "week",  # 我的数据汇总范围：week / month / all
-    "theme": "warm",                 # 外观主题：warm / dark / mint / blue
+    "theme": "warm",                 # 外观主题：warm / amber / parchment / mint / blue / dark
     "lang": "zh",                    # 界面语言：zh / en（切换后整窗重建）
     "privacy_process_only": True,   # 日志只记进程名，隐藏窗口标题（律所场景默认开）
     "log_max_kb": 512,              # 单个日志超过该大小自动归档轮转（KB）
     "tags": [],                     # 会话标签（空 = 按当前语言给默认值）
     "active_tag": "",               # 本次会话使用的标签
     "learned": [],   # [{"kind": "path|process|title", "value": "...", "label": "...", "added": "..."}]
+    "alert_cooldown": False,        # 提醒冷却总开关（默认关：每次分心都弹）
+    "alert_cooldown_min": 5,        # 开启冷却后，同一窗口多少分钟内不再弹
+    "pomo_goal": 4,                 # 今日番茄目标，0 = 不设
+    "sound_enabled": True,          # 分心提醒 / 番茄到点响一声
+    "start_minimized": False,       # 开始专注后最小化到任务栏（不是启动时）
+    "ui_scale": "normal",           # compact / normal / large，仅作用主窗
+    "clock_mode": "elapsed",        # elapsed / remaining
+    "settings_open": ["judge"],     # 设置窗展开的组
+    "bg_art": True,                 # 主窗整窗底图插画（跟随主题换图）
+    "card_alpha": 0.70,             # 卡片不透明度：越低越透出底图
 }
+
+# 设置窗七个可折叠分组（顺序即界面顺序）；settings_open 只认这些 key
+SETTINGS_GROUPS = ("judge", "pomo", "alert", "startup", "ui", "theme", "privacy")
+UI_SCALES = ("compact", "normal", "large")
+CLOCK_MODES = ("elapsed", "remaining")
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
@@ -482,15 +539,25 @@ def log_event(event, detail, duration_s=0):
         pass
 
 
-def beep():
-    def _run():
-        for _ in range(3):
+def beep(on_fail=None):
+    """响一声提示音：优先系统提示音，失败再回落窗口 bell()。
+
+    全程 try/except：无声卡、系统静音、远程桌面下都可能失败，
+    但「没声音」绝不能变成「判定链崩掉」。on_fail 传入 self.root.bell。
+    """
+    try:
+        played = False
+        try:
+            played = bool(winsound.MessageBeep(winsound.MB_ICONASTERISK))
+        except Exception:
+            played = False
+        if not played and callable(on_fail):
             try:
-                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+                on_fail()
             except Exception:
                 pass
-            time.sleep(0.12)
-    threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
 
 
 def fmt_dur(sec):
@@ -741,6 +808,8 @@ def load_config():
                 ("win_w", 0, 0, 4000),
                 ("win_h", 0, 0, 4000),
                 ("log_max_kb", 512, 64, 8192),
+                ("alert_cooldown_min", 5, 1, 30),
+                ("pomo_goal", 4, 0, 20),
             ):
                 cfg[key] = _cfg_int(cfg, key, default, lo, hi)
     except (OSError, ValueError):
@@ -752,6 +821,23 @@ def load_config():
         cfg["lang"] = "zh"
     cfg["privacy_process_only"] = bool(cfg.get("privacy_process_only", True))
     cfg["log_max_kb"] = _cfg_int(cfg, "log_max_kb", 512, 64, 8192)
+    # 设置窗 v2 新增项：枚举 / 布尔 / 数组单独清洗，脏值一律回落默认，不让界面崩
+    if cfg.get("ui_scale") not in UI_SCALES:
+        cfg["ui_scale"] = "normal"
+    if cfg.get("clock_mode") not in CLOCK_MODES:
+        cfg["clock_mode"] = "elapsed"
+    cfg["sound_enabled"] = _cfg_bool(cfg, "sound_enabled", True)
+    cfg["start_minimized"] = _cfg_bool(cfg, "start_minimized", False)
+    cfg["alert_cooldown"] = _cfg_bool(cfg, "alert_cooldown", False)
+    cfg["bg_art"] = _cfg_bool(cfg, "bg_art", True)
+    cfg["card_alpha"] = round(_cfg_float(cfg, "card_alpha", 0.70, 0.50, 1.0), 2)
+    raw_open = cfg.get("settings_open")
+    opened = []
+    if isinstance(raw_open, list):
+        for k in raw_open:
+            if isinstance(k, str) and k in SETTINGS_GROUPS and k not in opened:
+                opened.append(k)
+    cfg["settings_open"] = opened or ["judge"]
     raw_tags = cfg.get("tags")
     tags = []
     if isinstance(raw_tags, list):
@@ -972,6 +1058,37 @@ def _cfg_int(cfg, key, default, lo, hi):
         return default
 
 
+def _cfg_bool(cfg, key, default):
+    """布尔项清洗：只认真正的布尔 / 0-1 / 常见字符串，其余回退默认。"""
+    v = cfg.get(key, default)
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("1", "true", "yes", "on"):
+            return True
+        if s in ("0", "false", "no", "off", ""):
+            return False
+    return default
+
+
+def _cfg_float(cfg, key, default, lo, hi):
+    """浮点项清洗：0.70 这类比例值，手改成 "0.7"/"70%" 也不会崩。"""
+    try:
+        v = cfg.get(key, default)
+        if isinstance(v, bool):
+            return default
+        if isinstance(v, str) and v.strip().endswith("%"):
+            n = float(v.strip().rstrip("%")) / 100.0
+        else:
+            n = float(v)
+        return n if lo <= n <= hi else default
+    except (TypeError, ValueError):
+        return default
+
+
 def guess_keyword(title):
     """从窗口标题自动猜一个可用于规则的关键词。"""
     head = re.split(r"\s+[-–—|]\s+", title)[0]
@@ -1147,18 +1264,29 @@ class FocusGuard:
         # 语言必须先于界面构建：所有文案都经 tr() 取当前语言
         set_lang(self.cfg.get("lang", "zh"))
         # theme 必须先于任何颜色引用（__getattr__ 从这里取色板）
-        self.theme = THEMES.get(self.cfg.get("theme", "warm"), THEMES["warm"])
+        # 取副本：卡片色要按 card_alpha 与插画平均色混合，绝不能改到全局 THEMES
+        self._art_avg_cache = {}
+        self._alpha_job = None
+        self._alpha_lbl = None
+        self.theme = self._glass_theme(
+            THEMES.get(self.cfg.get("theme", "warm"), THEMES["warm"]))
         configure_logging(self.cfg)
         self.current_tag = self.cfg.get("active_tag") or ""
         self.quick_until = None          # 临时放行到期时刻（monotonic）
         self.quick_prev_paused = True
         self.quick_total = 0.0
         self._theme_var = None
+        self._lang_var = None
+        self._lang_menu = None
+        self._settings_win = None
+        self._settings_pos = None
         self._stats_tag_var = None
         self._stats_tag_cb = None
         self._dlg_tag_var = None
         self.threshold = _cfg_int(self.cfg, "threshold", DISTRACT_THRESHOLD, 1, 3600)
         self.poll = _cfg_int(self.cfg, "poll", POLL_INTERVAL, 1, 60)
+        self.alert_cooldown_min = _cfg_int(self.cfg, "alert_cooldown_min", 5, 1, 30)
+        self._alert_last = {}            # 提醒冷却：窗口键 -> 上次弹窗时刻（monotonic）
         self.auto_stop = auto_stop
 
         # 运行态：启动即暂停，点「开始专注」后才计时 / 判定
@@ -1213,6 +1341,59 @@ class FocusGuard:
             # 限时结束静默退出，不弹报告框卡住（便于无人值守 / 自检）
             self.root.after(auto_stop * 1000, lambda: self.request_quit(silent=True))
         self.root.mainloop()
+
+    # ---------------- 字号缩放（只作用于主窗） ----------------
+    _SCALE_K = {"compact": 0.9, "normal": 1.0, "large": 1.15}
+
+    def _scale_k(self):
+        try:
+            return self._SCALE_K.get(str(self.cfg.get("ui_scale", "normal")), 1.0)
+        except Exception:
+            return 1.0
+
+    def _fs(self, base, weight=None):
+        """主窗正文字体：按 ui_scale 缩放（紧凑 0.9 / 标准 1.0 / 大 1.15）。
+
+        设置窗、「我的数据」、「使用说明」固定基准字号——420px 宽的设置窗
+        经不起放大（英文 + 大档必然截断），表格列也不能错位。
+        """
+        size = max(6, int(round(base * self._scale_k())))
+        if weight:
+            return ("Microsoft YaHei", size, weight)
+        return ("Microsoft YaHei", size)
+
+    def _fm(self, base, weight=None):
+        """主窗等宽数字字体（大时钟 / 统计格 / 连续专注）。"""
+        size = max(5, int(round(base * self._scale_k())))
+        if weight:
+            return ("Consolas", size, weight)
+        return ("Consolas", size)
+
+    def _beep(self, force=False):
+        """提示音开关的唯一出口：关掉后分心弹窗与番茄到点都不响。"""
+        try:
+            if not force and not bool(self.cfg.get("sound_enabled", True)):
+                return
+        except Exception:
+            pass
+        try:
+            beep(lambda: self.root.bell())
+        except Exception:
+            pass
+
+    def _clock_span(self, sec):
+        """时钟文案：不足 1 小时 MM:SS，超过按 H:MM:SS（番茄最长 120 分钟）。"""
+        sec = max(0, int(sec))
+        if sec >= 3600:
+            return "%d:%02d:%02d" % (sec // 3600, (sec % 3600) // 60, sec % 60)
+        return "%02d:%02d" % (sec // 60, sec % 60)
+
+    def _refresh_threshold_hint(self):
+        try:
+            self.lbl_hint.configure(text=tr("阈值 %d 秒 · 每 %d 秒检测") % (
+                self.threshold, self.poll))
+        except Exception:
+            pass
 
     # ---------------- 主题 / 换肤 ----------------
     _BTN_ROLE_TOKENS = {
@@ -1284,13 +1465,116 @@ class FocusGuard:
                     pass
         except Exception:
             pass
+        self._style_pomo_spin()      # 番茄时长框：具名 ttk 样式，换肤时一起重算
 
-    def _apply_theme(self, name, persist=True):
-        """按旧色值反查语义 token，全量重配所有窗口控件 + 重绘画布。"""
+    def _style_pomo_spin(self):
+        """番茄时长框（Pomo.TSpinbox）的具名样式。
+
+        经典 tk.Spinbox 的箭头区边框是 Tk 画死的黑色，任何选项都改不了；
+        ttk + clam 才能把边框、箭头、底色全部纳入主题。clam 主题在
+        _setup_styles 里已经切过，这里只配置样式，不动全局主题。
+        """
+        try:
+            st = ttk.Style(self.root)
+            t = self.theme
+            st.configure("Pomo.TSpinbox",
+                         fieldbackground=t["input_bg"],
+                         foreground=t["input_fg"],
+                         background=t["card_alt"],
+                         arrowcolor=t["muted"],
+                         bordercolor=t["border"],
+                         lightcolor=t["input_bg"],
+                         darkcolor=t["input_bg"],
+                         insertcolor=t["ink"],
+                         relief="flat", borderwidth=0,
+                         arrowsize=11, padding=(2, 1),
+                         font=("Microsoft YaHei", 9))
+            # 焦点态：白底不动，只让边框变主色，作为"这个框可以打字"的提示
+            st.map("Pomo.TSpinbox",
+                   fieldbackground=[("focus", t["input_bg"])],
+                   bordercolor=[("focus", t["primary"])],
+                   lightcolor=[("focus", t["primary"])],
+                   darkcolor=[("focus", t["primary"])])
+        except Exception:
+            pass
+
+    # ---------- 卡片「玻璃」色：卡片色 × alpha + 插画平均色 × (1-alpha) ----------
+    def _art_avg_color(self, name, fallback="#ffffff"):
+        """取插画下半部的平均色并缓存；插画关掉或读不到就退回主题底色。"""
+        cache = getattr(self, "_art_avg_cache", None)
+        if cache is None:
+            cache = self._art_avg_cache = {}
+        if name in cache:
+            return cache[name]
+        col = fallback
+        fn = BG_ART_FILES.get(name)
+        path = os.path.join(BG_ART_DIR, fn) if fn else ""
+        if self.cfg.get("bg_art", True) and path and os.path.isfile(path):
+            try:
+                from PIL import Image
+                with Image.open(path) as im:
+                    im = im.convert("RGB")
+                    w, h = im.size
+                    # 只看下半部：书桌和番茄在那儿，上半部大片留白会把颜色带淡
+                    im = im.crop((0, int(h * 0.45), w, h)).resize((1, 1), Image.LANCZOS)
+                    r, g, b = im.getpixel((0, 0))
+                col = "#%02x%02x%02x" % (r, g, b)
+            except Exception:
+                col = fallback
+        cache[name] = col
+        return col
+
+    def _glass_theme(self, base):
+        """把卡片色按 card_alpha 与插画平均色混成实色（Tk 没有真透明）。
+
+        alpha=1.0 就是纯卡片色；0.70 = 70% 卡片色 + 30% 底图平均色。
+        换肤靠「旧色值反查 token」，所以混出来的色不能和主题里别的色撞。
+        """
+        th = dict(base)
+        a = self.cfg.get("card_alpha", 0.70)
+        try:
+            a = max(0.50, min(1.0, float(a)))
+        except (TypeError, ValueError):
+            a = 0.70
+        if not self.cfg.get("bg_art", True):
+            return th          # 没有底图可透，卡片就用纯主题色
+        if a >= 0.999:
+            # 100% 就是纯主题色。不能走下面的「撞色偏移」：warm 的 card 是纯白，
+            # 会被 #fefefe/#fdfdfd 一串近白色挤到 #fafafa，卡片整体发灰。
+            return th
+        avg = self._art_avg_color(th.get("name", "warm"), th.get("bg", "#ffffff"))
+        used = set()
+        for v in th.values():
+            if isinstance(v, str) and v.startswith("#") and len(v) == 7:
+                used.add(v.lower())
+        for key in ("card", "card_alt"):
+            src = th.get(key)
+            if not (isinstance(src, str) and src.startswith("#")):
+                continue
+            col = mix(avg, src, a)
+            if col.lower() in used:
+                rgb = [int(col[i:i + 2], 16) for i in (1, 3, 5)]
+                for step in range(1, 40):
+                    cand = "#%02x%02x%02x" % tuple(
+                        max(0, min(255, c + (step if c < 200 else -step))) for c in rgb)
+                    if cand.lower() not in used:
+                        col = cand
+                        break
+            used.add(col.lower())
+            th[key] = col
+        return th
+
+    def _apply_theme(self, name, persist=True, redraw_art=True,
+                     redraw_chart=True, refresh_settings=True, light=False):
+        """按旧色值反查语义 token，全量重配所有窗口控件 + 重绘画布。
+
+        redraw_art / redraw_chart / refresh_settings 三个开关给「只换卡片色」用：
+        调不透明度时底图、图表、设置窗都不需要动，重画只会白闪一下。
+        """
         if name not in THEMES:
             name = "warm"
         old = self.theme
-        self.theme = THEMES[name]
+        self.theme = self._glass_theme(THEMES[name])
         if persist:
             self.cfg["theme"] = name
             save_config(self.cfg)
@@ -1330,31 +1614,68 @@ class FocusGuard:
         except Exception:
             pass
         self._setup_styles()
+        if light:
+            # 只换卡片色：计时环 / 番茄点阵的颜色跟不透明度无关，
+            # 重画它们（delete 再 create）只会让画面闪一下，跳过。
+            try:
+                self._paint_banner(max(320, self.banner.winfo_width()))
+            except Exception:
+                pass
+        else:
+            try:
+                self._draw_timer()
+                self._draw_tomatoes(self.stat_tomatoes, True)
+                self._paint_banner(max(320, self.banner.winfo_width()))
+            except Exception:
+                pass
+        if redraw_chart:
+            try:
+                self._draw_chart()
+            except Exception:
+                pass
+        if redraw_art:
+            try:
+                self._draw_art_bg()
+            except Exception:
+                pass
         try:
-            self._draw_timer()
-            self._draw_tomatoes(self.stat_tomatoes, True)
-            self._paint_banner(max(320, self.banner.winfo_width()))
+            self._sb_paint()
         except Exception:
             pass
-        try:
-            self._draw_chart()
-        except Exception:
-            pass
-        try:
-            self._render_tag_chips()
-        except Exception:
-            pass
+        if not light:
+            # 标签 chip 是「全销毁再重建」；调不透明度时重建会闪一行，
+            # 而 chip 的颜色差异肉眼几乎看不出来，跳过即可
+            try:
+                self._render_tag_chips()
+            except Exception:
+                pass
         self._manual_retag()
         self._apply_state_style()
         self._sync_pause_button()
-        self.trace(tr("已切换主题：") + theme_label(name, THEMES[name]["label"]))
+        self._draw_lang_button()
+        try:
+            for _rd in getattr(self, "_mode_radios", []):
+                _rd.configure(bg=self.CARD_ALT, fg=self.INK,
+                              activebackground=self.NEUTRAL_HOVER,
+                              selectcolor=soft_accent(self.CORAL, self.CARD))
+        except Exception:
+            pass
+        if refresh_settings:
+            self._refresh_settings_window()
+            self.trace(tr("已切换主题：") + theme_label(name, THEMES[name]["label"]))
 
-    def on_theme_change(self):
-        self._apply_theme(self._theme_var.get())
+    def on_theme_change(self, key=None):
+        if not key:
+            var = getattr(self, "_theme_var", None)
+            key = var.get() if var is not None else self.theme["name"]
+        if key in THEMES and key != self.theme["name"]:
+            self._apply_theme(key)
 
     # ---------------- 语言 ----------------
     def on_language_change(self, code=None):
-        code = code or self._lang_var.get()
+        if not code:
+            var = getattr(self, "_lang_var", None)
+            code = var.get() if var is not None else get_lang()
         # 延迟一拍再重建：当前点击的控件就是即将被销毁的那个，回调里直接销毁会报错
         try:
             self.root.after(10, lambda: self._apply_language(code))
@@ -1403,9 +1724,13 @@ class FocusGuard:
         reopen = False
         try:
             w = getattr(self, "_settings_win", None)
-            reopen = bool(w is not None and w.winfo_exists())
+            if w is not None and w.winfo_exists():
+                reopen = True
+                self._settings_pos = (w.winfo_x(), w.winfo_y())
+                w.destroy()
         except Exception:
             reopen = False
+        self._settings_win = None
         self._build_ui(rebuild=True)
         if reopen:
             try:
@@ -1426,6 +1751,7 @@ class FocusGuard:
         self.cfg["privacy_process_only"] = bool(self.privacy_var.get())
         configure_logging(self.cfg)
         save_config(self.cfg)
+        self._s_refresh_summaries()
         self.trace(tr("日志脱敏：") + (tr("只记进程名（隐藏窗口标题）")
                                   if self.cfg["privacy_process_only"]
                                   else tr("记录完整标题")))
@@ -1439,6 +1765,7 @@ class FocusGuard:
         self.cfg["log_max_kb"] = v
         configure_logging(self.cfg)
         save_config(self.cfg)
+        self._s_refresh_summaries()
 
     def safe(self, text):
         """日志/痕迹里的敏感文本统一收敛（隐私模式下隐藏窗口标题）。"""
@@ -1456,7 +1783,7 @@ class FocusGuard:
                 w.destroy()
         except Exception:
             return
-        f_small = ("Microsoft YaHei", 9)
+        f_small = self._fs(9)
         items = []
         soft = soft_accent(self.CORAL, self.CARD, light=0.86, dark=0.70)
         for name in self.cfg["tags"]:
@@ -1808,23 +2135,57 @@ class FocusGuard:
         self.root.minsize(640, 540)           # 再小则靠滚动查看全部内容
         self._setup_styles()
 
+        # 整窗底图：不再单占一条带子，而是垫在内容区最底层（见 _build_ui 末尾）
+        self.art_canvas = None
+        self._art_photo = None
+        self._art_key = None
+        self._art_src = None
+        self._art_src_name = None
+        self._art_job = None
+        self._art_item = None
+        self._art_gap = None
+
         # 可滚动内容区：窗口缩小时仍能滚动查看所有卡片
         shell = tk.Frame(master=self.root, bg=self.BG)
         shell.pack(fill="both", expand=True)
+        shell.columnconfigure(0, weight=1)
+        shell.rowconfigure(0, weight=1)
         self.scroll_canvas = tk.Canvas(shell, bg=self.BG,
                                        highlightthickness=0, bd=0)
-        self.scroll_canvas.pack(side="left", fill="both", expand=True)
-        self.scrollbar = tk.Scrollbar(shell, orient="vertical", width=9,
-                                      command=self.scroll_canvas.yview)
-        self.scrollbar.pack(side="right", fill="y")
-        self.scroll_canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.scroll_canvas.grid(row=0, column=0, sticky="nsew")
+        # 自绘细滚动条：系统原生 Scrollbar 在 Windows 上不上色，跟主题打架
+        self.scrollbar = tk.Canvas(shell, width=10, bg=self.BG,
+                                   highlightthickness=0, bd=0)
+        self.scrollbar.bind("<Button-1>", self._sb_press)
+        self.scrollbar.bind("<B1-Motion>", self._sb_drag)
+        self.scrollbar.bind("<ButtonRelease-1>", self._sb_release)
+        self.scrollbar.bind("<Enter>", lambda e: self._sb_paint(hover=True))
+        self.scrollbar.bind("<Leave>", lambda e: self._sb_paint(hover=False))
+        self.scrollbar.bind("<Configure>", lambda e: self._sb_paint())
+        self._sb_first, self._sb_last = 0.0, 1.0
+        self._sb_grab = None
+        self._sb_hover = False
+        # 内容装得下时自动收起滚动条，界面更干净；装不下才露出来
+        self.scroll_canvas.configure(yscrollcommand=self._on_scroll_set)
         self.content = tk.Frame(self.scroll_canvas, bg=self.BG)
         self._content_win = self.scroll_canvas.create_window(
             (0, 0), window=self.content, anchor="nw")
-        self.content.bind("<Configure>", lambda e: self.scroll_canvas.configure(
-            scrollregion=self.scroll_canvas.bbox("all")))
+        # 底图必须最先创建：后来 pack 的卡片才会压在它上面
+        if self.cfg.get("bg_art", True):
+            # 先占住内容底部一段透气区：滚到底时插画能整块露出来，不然被卡片压满
+            self._art_gap = tk.Frame(self.content, bg=self.BG, height=ART_BOTTOM_GAP)
+            self._art_gap.pack(side="bottom", fill="x")
+            self._build_art_bg(self.content)
+
+        def _on_content_configure(_e=None):
+            self.scroll_canvas.configure(scrollregion=self.scroll_canvas.bbox("all"))
+            self._on_art_configure()
+
+        self.content.bind("<Configure>", _on_content_configure)
         self.scroll_canvas.bind("<Configure>", lambda e: self.scroll_canvas.itemconfig(
             self._content_win, width=e.width))
+        # 拉伸窗口时 <Configure> 每帧都来，直接重绘会卡；交给防抖（先对齐、后画）
+        self.scroll_canvas.bind("<Configure>", self._on_art_configure, add="+")
         self.scroll_canvas.bind_all("<MouseWheel>", self._on_wheel)
 
         self._load_images()
@@ -1834,10 +2195,11 @@ class FocusGuard:
             except Exception:
                 pass
 
-        f_title = ("Microsoft YaHei", 11, "bold")
-        f_body = ("Microsoft YaHei", 10)
-        f_small = ("Microsoft YaHei", 9)
-        f_tiny = ("Microsoft YaHei", 8)
+        # 主窗字体一律走 _fs / _fm：用户选「大」时整窗等比放大（设置窗不缩放）
+        f_title = self._fs(11, "bold")
+        f_body = self._fs(10)
+        f_small = self._fs(9)
+        f_tiny = self._fs(8)
 
         # ============ 品牌条 96px：标题 + 隐私说明 + 右上工具 ============
         self.banner = tk.Frame(self.content, bg=self.CARD, height=96)
@@ -1847,43 +2209,66 @@ class FocusGuard:
         self._banner_scaled = None
         self.banner.bind("<Configure>", self._on_banner_resize)
 
-        # 右下角装饰弧线：纯 Canvas，不参与布局
-        self.banner_decor = tk.Canvas(self.banner, width=210, height=52,
-                                      bg=self.CARD, highlightthickness=0, bd=0)
-        self.banner_decor.place(relx=1.0, x=-20, y=42, anchor="ne")
+        # 顶栏右上角现在是一排工具，装饰弧线会和按钮叠在一起，这里不再画
+        self.banner_decor = None
 
         _bl = tk.Frame(self.banner, bg=self.CARD)
         _bl.place(x=18, y=13)
         self.lbl_app_name = tk.Label(_bl, text=tr(APP_NAME),
-                                     font=("Microsoft YaHei", 18, "bold"),
+                                     font=self._fs(18, "bold"),
                                      bg=self.CARD, fg=self.BANNER_INK, anchor="w")
         self.lbl_app_name.pack(anchor="w")
         _bs = tk.Frame(_bl, bg=self.CARD)
         _bs.pack(anchor="w", pady=(3, 0))
-        tk.Label(_bs, text="\u25cf", font=("Microsoft YaHei", 6), bg=self.CARD,
+        tk.Label(_bs, text="\u25cf", font=self._fs(6), bg=self.CARD,
                  fg=self.GREEN).pack(side="left", padx=(0, 5))
         tk.Label(_bs, text=tr("纯本地 · 不截屏 · 不联网"), font=f_tiny,
                  bg=self.CARD, fg=self.BANNER_SUB).pack(side="left")
 
+        # 右上工具组：语言按钮 ｜ 设置 · 我的数据 · 使用说明
+        # 「退出」不在这里：标题栏右上角已有 ✕，同一个动作放两个入口只剩误触风险
         _bt = tk.Frame(self.banner, bg=self.CARD)
-        _bt.place(relx=1.0, x=-12, y=11, anchor="ne")
-        for _txt, _cmd in ((tr("我的数据"), self.open_stats),
-                           (tr("使用说明"), self.open_manual),
-                           (tr("退出"), self.request_quit),
+        _bt.place(relx=1.0, x=-12, y=10, anchor="ne")
+
+        # 从右往左摆（先摆的最靠右）
+        for _txt, _cmd in ((tr("使用说明"), self.open_manual),
+                           (tr("我的数据"), self.open_stats),
                            (tr("设置"), self.open_settings)):
             _b = tk.Button(_bt, text=_txt, font=f_tiny, bg=self.CARD,
-                           fg=self.GRAY, relief="flat", bd=0, padx=6, pady=3,
+                           fg=self.GRAY, relief="flat", bd=0, padx=7, pady=4,
                            cursor="hand2", activebackground=self.NEUTRAL,
                            activeforeground=self.INK, command=_cmd)
-            _b.pack(side="left", padx=(2, 0))
+            _b.pack(side="right", padx=(2, 0))
+        tk.Frame(_bt, bg=self.TRACK, width=1, height=16).pack(
+            side="right", padx=(9, 9))
+
+        # 语言按钮：地球图标 + 当前语言 + 折角。不懂中文的人也能靠地球猜到这里换语言
+        _lbg = soft_accent(self.PRIMARY, self.CARD, light=0.86, dark=0.66)
+        _lb = tk.Frame(_bt, bg=_lbg, cursor="hand2")
+        _lb.pack(side="right")
+        self.lang_btn = _lb
+        _gl = tk.Canvas(_lb, width=15, height=15, bg=_lbg,
+                        highlightthickness=0, bd=0, cursor="hand2")
+        _gl.pack(side="left", padx=(9, 0), pady=8)
+        self.lang_icon = _gl
+        self.lbl_lang = tk.Label(_lb, text=("中文" if not is_en() else "EN"),
+                                 font=self._fs(9, "bold"),
+                                 bg=_lbg, fg=self.INK, cursor="hand2")
+        self.lbl_lang.pack(side="left", padx=(5, 0), pady=5)
+        _ar = tk.Label(_lb, text="\u25be", font=self._fs(7),
+                       bg=_lbg, fg=self.PRIMARY, cursor="hand2")
+        _ar.pack(side="left", padx=(3, 8), pady=5)
+        self.lbl_lang_arrow = _ar
+        self._draw_lang_button()
+        for _w in (_lb, _gl, self.lbl_lang, _ar):
+            _w.bind("<Button-1>", lambda e: self.open_lang_menu())
 
         # ============ Hero：状态 + 时钟 + 主操作 ============
         hero = tk.Frame(self.content, bg=self.CARD,
                         highlightbackground=self.BORDER, highlightthickness=1)
         hero.pack(fill="x", padx=14, pady=(14, 8))
+        # 状态色只给胶囊圆点用（曾经在卡片左缘画 4px 色条，用户反馈像"黑竖条"，已移除）
         self._state_color = self.GRAY
-        self.state_bar = tk.Frame(hero, width=4, bg=self._state_color)
-        self.state_bar.place(x=0, y=0, relheight=1.0)
 
         htop = tk.Frame(hero, bg=self.CARD)
         htop.pack(fill="x", padx=(18, 14), pady=(13, 0))
@@ -1896,12 +2281,12 @@ class FocusGuard:
         self.state_dot.create_oval(1, 1, 8, 8, fill=self._state_color,
                                    outline="", tags=("dot",))
         self.lbl_state = tk.Label(self.state_pill, text=tr("已暂停"),
-                                  font=("Microsoft YaHei", 9, "bold"),
+                                  font=self._fs(9, "bold"),
                                   bg=_pill_bg, fg=self.INK)
         self.lbl_state.pack(side="left", padx=(6, 10), pady=3)
 
         self.lbl_streak = tk.Label(htop, text=tr("0 秒"),
-                                   font=("Consolas", 11, "bold"),
+                                   font=self._fm(11, "bold"),
                                    bg=self.CARD, fg=self.INK)
         self.lbl_streak.pack(side="right")
         tk.Label(htop, text=tr("连续专注"), font=f_tiny, bg=self.CARD,
@@ -1910,7 +2295,7 @@ class FocusGuard:
         hmid.pack(fill="x", padx=(18, 14), pady=(6, 0))
         _cb = tk.Frame(hmid, bg=self.CARD)
         _cb.pack(side="left", anchor="w")
-        self.lbl_clock = tk.Label(_cb, text="00:00", font=("Consolas", 38, "bold"),
+        self.lbl_clock = tk.Label(_cb, text="00:00", font=self._fm(38, "bold"),
                                   bg=self.CARD, fg=self.CORAL, anchor="w")
         self.lbl_clock.pack(anchor="w")
         _sub = tk.Frame(_cb, bg=self.CARD)
@@ -1932,7 +2317,7 @@ class FocusGuard:
                     row=0, column=_i * 2 - 1, padx=(10, 0))
             _cell = tk.Frame(_stats, bg=self.CARD)
             _cell.grid(row=0, column=_i * 2, padx=(10, 0) if _i else 0, sticky="e")
-            _v = tk.Label(_cell, text="0", font=("Consolas", 15, "bold"),
+            _v = tk.Label(_cell, text="0", font=self._fm(15, "bold"),
                           bg=self.CARD, fg=self.INK)
             _v.pack(anchor="e")
             tk.Label(_cell, text=tr(_key), font=f_tiny, bg=self.CARD,
@@ -1940,9 +2325,9 @@ class FocusGuard:
             setattr(self, _attr, _v)
 
         hact = tk.Frame(hero, bg=self.CARD)
-        hact.pack(fill="x", padx=(18, 14), pady=(12, 14))
+        hact.pack(fill="x", padx=(18, 14), pady=(12, 0))
         self.btn_pause = tk.Button(hact, text=tr("开始专注"),
-                                   font=("Microsoft YaHei", 10, "bold"),
+                                   font=self._fs(10, "bold"),
                                    bg=self.CORAL, fg=self.ON_PRIMARY, relief="flat",
                                    bd=0, padx=20, pady=7, cursor="hand2",
                                    activebackground=self.PRIMARY_ACTIVE,
@@ -1965,15 +2350,80 @@ class FocusGuard:
                                      bg=self.CARD, fg=self.GRAY)
         self.lbl_tomato_n.pack(side="left", padx=(4, 0))
 
-        # 当前窗口 / 判定说明：两行极轻的小字，不占卡片
-        _inf = tk.Frame(self.content, bg=self.BG)
-        _inf.pack(fill="x", padx=18, pady=(0, 8))
-        self.lbl_window = tk.Label(_inf, text=tr("当前窗口：—"), font=f_tiny,
-                                   bg=self.BG, fg=self.GRAY, anchor="w",
+        # ===== 计时设置带：番茄钟紧跟时钟（浅底 + 顶部细线，不另开卡片）=====
+        # 与上方按钮组留 16px：按钮是"动作"，下面是"设置"，防止鼠标下滑误触勾选框
+        self.pomo_band = tk.Frame(hero, bg=self.CARD_ALT)
+        self.pomo_band.pack(fill="x", pady=(16, 0))
+        tk.Frame(self.pomo_band, bg=self.TRACK, height=1).pack(fill="x")
+        _band = tk.Frame(self.pomo_band, bg=self.CARD_ALT)
+        _band.pack(fill="x", padx=(18, 14), pady=(6, 8))
+        _band.columnconfigure(1, weight=1)
+        tk.Label(_band, text=tr("番茄钟"), font=f_tiny, bg=self.CARD_ALT,
+                 fg=self.GRAY, anchor="w").grid(
+                     row=0, column=0, sticky="w", padx=(0, 12))
+        _bb = tk.Frame(_band, bg=self.CARD_ALT)
+        _bb.grid(row=0, column=1, sticky="ew")
+        self._pomo_row = _bb
+
+        self.focus_min_var = tk.StringVar(value=str(self.pomo_focus_sec // 60))
+        self.break_min_var = tk.StringVar(value=str(self.pomo_break_sec // 60))
+
+        # 数值组从右往左摆：窄窗时先压提示文字，不挤掉数字框
+        tk.Label(_bb, text=tr("分"), font=f_tiny, bg=self.CARD_ALT,
+                 fg=self.INK).pack(side="right", padx=(3, 0))
+        self.spin_break = ttk.Spinbox(_bb, from_=1, to=60, width=3, font=f_small,
+                                      textvariable=self.break_min_var,
+                                      command=self.on_pomo_change,
+                                      style="Pomo.TSpinbox",
+                                      justify="center")
+        self.spin_break.pack(side="right")
+        self.spin_break.bind("<FocusOut>", lambda e: self.on_pomo_change())
+        tk.Label(_bb, text=tr("休息"), font=f_tiny, bg=self.CARD_ALT,
+                 fg=self.INK).pack(side="right", padx=(0, 4))
+        tk.Frame(_bb, bg=self.TRACK, width=1, height=14).pack(
+            side="right", padx=(11, 11))
+        tk.Label(_bb, text=tr("分"), font=f_tiny, bg=self.CARD_ALT,
+                 fg=self.INK).pack(side="right", padx=(3, 0))
+        self.spin_focus = ttk.Spinbox(_bb, from_=1, to=120, width=3, font=f_small,
+                                      textvariable=self.focus_min_var,
+                                      command=self.on_pomo_change,
+                                      style="Pomo.TSpinbox",
+                                      justify="center")
+        self.spin_focus.pack(side="right")
+        self.spin_focus.bind("<FocusOut>", lambda e: self.on_pomo_change())
+        # 回车即提交；不打字过程绑定（<Key>）——否则夹紧回写会把光标顶走
+        for _w in (self.spin_focus, self.spin_break):
+            _w.bind("<Return>", self._on_pomo_enter)
+            _w.bind("<KP_Enter>", self._on_pomo_enter)
+        tk.Label(_bb, text=tr("专注"), font=f_tiny, bg=self.CARD_ALT,
+                 fg=self.INK).pack(side="right", padx=(0, 4))
+
+        self.pomo_var = tk.BooleanVar(value=self.pomo_enabled)
+        self.chk_pomo = tk.Checkbutton(
+            _bb, text=tr("番茄钟周期"), variable=self.pomo_var,
+            font=f_small, bg=self.CARD_ALT, fg=self.INK,
+            activebackground=self.CARD_ALT, selectcolor=self.INPUT_BG,
+            command=self.on_pomo_toggle)
+        self.chk_pomo.pack(side="left")
+        self.lbl_pomo_hint = tk.Label(
+            _bb, text=self._pomo_hint_text(False),
+            font=f_tiny, bg=self.CARD_ALT, fg=self.GRAY)
+        self.lbl_pomo_hint.pack(side="left", padx=(8, 10))
+        self._band_job = None
+        self.pomo_band.bind("<Configure>", self._on_pomo_band_resize)
+
+        # 当前窗口 / 判定说明：两行极轻的小字。原来靠纯色底当「无卡提示」，
+        # 现在底下是插画，裸字会花，给一条与卡片同色的浅条兜住。
+        _inf = tk.Frame(self.content, bg=self.CARD)
+        _inf.pack(fill="x", padx=14, pady=(0, 8))
+        _in2 = tk.Frame(_inf, bg=self.CARD)
+        _in2.pack(fill="x", padx=12, pady=(5, 6))
+        self.lbl_window = tk.Label(_in2, text=tr("当前窗口：—"), font=f_tiny,
+                                   bg=self.CARD, fg=self.GRAY, anchor="w",
                                    justify="left", wraplength=560)
         self.lbl_window.pack(fill="x")
-        self.lbl_reason = tk.Label(_inf, text=tr("点「开始专注」启动"), font=f_tiny,
-                                   bg=self.BG, fg=self.FAINT, anchor="w",
+        self.lbl_reason = tk.Label(_in2, text=tr("点「开始专注」启动"), font=f_tiny,
+                                   bg=self.CARD, fg=self.FAINT, anchor="w",
                                    justify="left", wraplength=560)
         self.lbl_reason.pack(fill="x")
 
@@ -2051,14 +2501,17 @@ class FocusGuard:
         _seg_on = soft_accent(self.CORAL, self.CARD)
         _mseg = tk.Frame(mrow, bg=self.CARD_ALT)
         _mseg.pack(side="left", padx=(12, 0))
+        self._mode_radios = []
         for _v, _t in ((0, tr("智能判定")), (1, tr("聚焦模式"))):
-            tk.Radiobutton(_mseg, text=_t, variable=self.mode_var, value=_v,
-                           indicatoron=0, font=f_small, padx=8, pady=2,
-                           bg=self.CARD_ALT, fg=self.INK,
-                           selectcolor=_seg_on, activebackground=self.NEUTRAL_HOVER,
-                           relief="flat", bd=0, cursor="hand2",
-                           command=self.on_mode_change).pack(
-                               side="left", padx=1, pady=2)
+            _rd = tk.Radiobutton(_mseg, text=_t, variable=self.mode_var, value=_v,
+                                 indicatoron=0, font=f_small, padx=8, pady=2,
+                                 bg=self.CARD_ALT, fg=self.INK,
+                                 selectcolor=_seg_on,
+                                 activebackground=self.NEUTRAL_HOVER,
+                                 relief="flat", bd=0, cursor="hand2",
+                                 command=self.on_mode_change)
+            _rd.pack(side="left", padx=1, pady=2)
+            self._mode_radios.append(_rd)
 
         _rules_btn = tk.Button(mrow, text=tr("管理规则"), font=f_small,
                                bg=self.CARD_ALT, fg=self.NEUTRAL_FG, relief="flat",
@@ -2091,16 +2544,21 @@ class FocusGuard:
         self.lbl_judge.pack(fill="x", padx=14, pady=(6, 9))
 
         # ============ 底部状态条 ============
-        bar = tk.Frame(self.content, bg=self.CARD_ALT)
-        bar.pack(fill="x")
+        # 固定在窗口最底（不进滚动区）：底图铺满后，这条原来用 CARD_ALT 的浅条
+        # 和插画底色几乎同色，文字像直接贴在画上；改成卡片白底 + 1 px 分隔线，
+        # 并让它始终压在窗口底边，插画在它之上结束，不会被横切一刀。
+        bar = tk.Frame(shell, bg=self.CARD)
+        self.footer_bar = bar
+        bar.grid(row=1, column=0, columnspan=2, sticky="ew")
+        tk.Frame(bar, bg=self.BORDER, height=1).pack(side="top", fill="x")
         # 右侧先摆：窗口被拖窄时优先保住阈值与版本，压缩左侧那行滚动痕迹
-        tk.Label(bar, text="v" + APP_VERSION, font=("Consolas", 8),
-                 bg=self.CARD_ALT, fg=self.FAINT).pack(side="right", padx=(0, 14))
+        tk.Label(bar, text="v" + APP_VERSION, font=self._fm(8),
+                 bg=self.CARD, fg=self.FAINT).pack(side="right", padx=(0, 14))
         self.lbl_hint = tk.Label(bar, text=tr("阈值 %d 秒 · 每 %d 秒检测") % (
-            self.threshold, self.poll), font=f_tiny, bg=self.CARD_ALT, fg=self.FAINT)
+            self.threshold, self.poll), font=f_tiny, bg=self.CARD, fg=self.GRAY)
         self.lbl_hint.pack(side="right", padx=(0, 12))
         self.lbl_footer = tk.Label(bar, text=tr("日志：focus_log.csv"), font=f_tiny,
-                                   bg=self.CARD_ALT, fg=self.GRAY, anchor="w")
+                                   bg=self.CARD, fg=self.INK, anchor="w")
         self.lbl_footer.pack(side="left", fill="x", expand=True, padx=(14, 8), pady=6)
 
         # 按实际内容高度定初始窗口；用户上次调整过则恢复其尺寸
@@ -2111,20 +2569,25 @@ class FocusGuard:
             cur_w = max(1, self.root.winfo_width())
             cur_h = max(1, self.root.winfo_height())
             need_w = self.content.winfo_reqwidth() + 8
-            self.root.geometry("%dx%d" % (max(cur_w, need_w), cur_h))
+            avail = max(520, self._screen_avail_h() - 24)
+            self.root.geometry("%dx%d" % (max(cur_w, need_w), min(cur_h, avail)))
             self._refresh_rules()
             self._draw_timer()
+            self.root.after(40, self._draw_art_bg)
             return
         req_h = self.content.winfo_reqheight() + 24
         req_w = self.content.winfo_reqwidth() + 8      # 内容宽度，避免按钮被右边缘裁掉
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        w, h = max(660, min(req_w, sw - 80)), min(req_h, max(520, sh - 40))
+        # 高度上限取「屏幕可用高 − 24」（扣任务栏），窗口绝不越出屏幕，放不下就滚动
+        avail = max(520, self._screen_avail_h() - 24)
+        w, h = max(660, min(req_w, sw - 80)), min(req_h, avail)
         cw, ch = self.cfg.get("win_w"), self.cfg.get("win_h")
         if (isinstance(cw, int) and isinstance(ch, int)
                 and 640 <= cw <= min(1600, sw)
-                and 480 <= ch <= min(1400, sh)):
+                and 480 <= ch <= min(1400, avail)):
             w, h = cw, ch
+        h = min(h, avail)
         self.root.geometry("%dx%d+%d+%d" % (
             w, h, (sw - w) // 2, max(0, (sh - h) // 2 - 20)))
 
@@ -2132,178 +2595,1238 @@ class FocusGuard:
         self._refresh_rules()
         self._sync_pause_button()
         self._draw_timer()
+        self.root.update_idletasks()
+        self._draw_art_bg()
+
+    def _refit_main_window(self):
+        """字号切换后按新内容重排主窗尺寸：宽够用、高装得下（屏幕放不下才滚动）。"""
+        try:
+            self.root.update_idletasks()
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            x, y = self.root.winfo_x(), self.root.winfo_y()
+            need_w = self.content.winfo_reqwidth() + 8
+            need_h = self.content.winfo_reqheight() + 24
+            w = max(self.root.winfo_width(), 660, need_w)
+            w = min(w, max(660, sw - 80))
+            avail = max(520, self._screen_avail_h() - 24)
+            h = min(max(need_h, 480), avail)
+            x = max(0, min(x, sw - w))
+            y = max(0, min(y, sh - h))
+            self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+            self.root.after(40, self._draw_art_bg)
+        except Exception:
+            pass
+
+    def _pomo_hint_text(self, short=False):
+        if self.pomo_enabled:
+            return tr("到点提醒") if short else tr("到点提醒 · 休息免打扰")
+        return tr("只计时") if short else tr("关闭时只计时，不打断")
+
+    def _on_pomo_band_resize(self, event=None):
+        """防抖：等布局稳定后再决定提示用长句、短句还是收起。"""
+        if getattr(self, "_band_job", None) is not None:
+            try:
+                self.root.after_cancel(self._band_job)
+            except Exception:
+                pass
+        try:
+            self._band_job = self.root.after(60, self._fit_pomo_band)
+        except Exception:
+            self._band_job = None
+
+    def _fit_pomo_band(self, event=None):
+        """窄窗自动换短提示 / 收起提示，避免被挤成半截字母。"""
+        try:
+            row_w = self._pomo_row.winfo_width()
+            if row_w < 160:
+                return
+            hint = self.lbl_pomo_hint
+            fnt = tkfont.Font(root=self.root, font=hint.cget("font"))
+            base = self.chk_pomo.winfo_reqwidth() + 18
+            base += sum(c.winfo_reqwidth() for c in self._pomo_row.winfo_children()
+                        if c not in (hint, self.chk_pomo))
+            full, short = self._pomo_hint_text(False), self._pomo_hint_text(True)
+            if row_w >= base + fnt.measure(full):
+                text, show = full, True
+            elif row_w >= base + fnt.measure(short):
+                text, show = short, True
+            else:
+                text, show = "", False
+            if not show:
+                if hint.winfo_ismapped():
+                    hint.pack_forget()
+                return
+            if hint.cget("text") != text:
+                hint.configure(text=text)
+            if not hint.winfo_ismapped():
+                hint.pack(side="left", padx=(8, 10))
+        except Exception:
+            pass
+
+    def _draw_lang_button(self):
+        """语言按钮配色随主题重算：混色生成的底色不在色板反查表里。"""
+        try:
+            bg = soft_accent(self.PRIMARY, self.CARD, light=0.86, dark=0.66)
+            self.lang_btn.configure(bg=bg)
+            self.lbl_lang.configure(bg=bg, fg=self.INK)
+            self.lbl_lang_arrow.configure(bg=bg, fg=self.PRIMARY)
+            c = self.lang_icon
+            c.configure(bg=bg)
+            # 同理复用图元：只换描边色，不删了重画
+            ids = getattr(self, "_lang_ids", None)
+            if ids and getattr(self, "_lang_cv", None) is c:
+                try:
+                    c.itemconfigure(ids[0], outline=self.PRIMARY)
+                    c.itemconfigure(ids[1], fill=self.PRIMARY)
+                    c.itemconfigure(ids[2], outline=self.PRIMARY)
+                except Exception:
+                    ids = None
+            if not ids or getattr(self, "_lang_cv", None) is not c:
+                c.delete("all")
+                self._lang_ids = [
+                    c.create_oval(1.5, 1.5, 13.5, 13.5, outline=self.PRIMARY, width=1.4),
+                    c.create_line(1.5, 7.5, 13.5, 7.5, fill=self.PRIMARY, width=1.1),
+                    c.create_oval(5.0, 1.6, 10.0, 13.4, outline=self.PRIMARY, width=1.1),
+                ]
+                self._lang_cv = c
+        except Exception:
+            pass
+
+    def open_lang_menu(self):
+        """顶栏语言按钮 -> 自绘下拉：两项各用母语，当前项打勾。"""
+        old = getattr(self, "_lang_menu", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.destroy()
+                    self._lang_menu = None
+                    return
+            except Exception:
+                pass
+            self._lang_menu = None
+        try:
+            bx = self.lang_btn.winfo_rootx()
+            by = self.lang_btn.winfo_rooty() + self.lang_btn.winfo_height() + 4
+            bw = self.lang_btn.winfo_width()
+        except Exception:
+            return
+
+        f_small = ("Microsoft YaHei", 9)
+        menu = tk.Toplevel(self.root)
+        self._lang_menu = menu
+        menu.overrideredirect(True)
+        menu.configure(bg=self.BORDER)
+        try:
+            menu.attributes("-topmost", True)
+        except Exception:
+            pass
+        box = tk.Frame(menu, bg=self.CARD)
+        box.pack(fill="both", expand=True, padx=1, pady=1)
+        cur = get_lang()
+
+        def close(_e=None):
+            try:
+                menu.destroy()
+            except Exception:
+                pass
+            if getattr(self, "_lang_menu", None) is menu:
+                self._lang_menu = None
+
+        for code in ("zh", "en"):
+            sel = (code == cur)
+            row = tk.Frame(box, bg=self.CARD, cursor="hand2")
+            row.pack(fill="x")
+            tick = tk.Canvas(row, width=13, height=13, bg=self.CARD,
+                             highlightthickness=0, bd=0, cursor="hand2")
+            tick.pack(side="left", padx=(6, 0), pady=6)
+            if sel:
+                tick.create_line(2.0, 6.8, 5.2, 10.2, 11.0, 2.8,
+                                 fill=self.CORAL, width=1.8,
+                                 capstyle="round", joinstyle="round")
+            lb = tk.Label(row, text=LANG_NAMES.get(code, code), font=f_small,
+                          bg=self.CARD, fg=self.INK, anchor="w", cursor="hand2")
+            lb.pack(side="left", fill="x", expand=True, padx=(5, 26), pady=5)
+
+            def pick(_e=None, c=code):
+                close()
+                self.on_language_change(c)
+
+            tiles = (row, tick, lb)
+
+            def enter(_e=None, ws=tiles):
+                for x in ws:
+                    try:
+                        x.configure(bg=self.NEUTRAL)
+                    except Exception:
+                        pass
+
+            def leave(_e=None, ws=tiles):
+                for x in ws:
+                    try:
+                        x.configure(bg=self.CARD)
+                    except Exception:
+                        pass
+
+            for x in tiles:
+                x.bind("<Button-1>", pick)
+                x.bind("<Enter>", enter)
+                x.bind("<Leave>", leave)
+
+        menu.update_idletasks()
+        mw = max(112, menu.winfo_reqwidth())
+        mh = menu.winfo_reqheight()
+        sw, sh = menu.winfo_screenwidth(), menu.winfo_screenheight()
+        x = max(0, min(bx + bw - mw, sw - mw))
+        y = max(0, min(by, sh - mh))
+        menu.geometry("%dx%d+%d+%d" % (mw, mh, x, y))
+        try:
+            menu.focus_force()
+            menu.bind("<Escape>", close)
+            menu.bind("<FocusOut>", close)
+        except Exception:
+            pass
 
     def open_settings(self):
-        """设置窗：主题 / 语言 / 番茄钟 / 隐私，低频配置集中在这里。"""
+        """设置窗：七组可折叠（判定 / 番茄 / 提醒 / 启动 / 界面 / 外观 / 隐私）。
+
+        窗口带系统标题栏，可自由拖动，也可最小化；位置只在首次打开时算一次，
+        之后完全交给用户，不再每次刷新时强行归位。展开状态保存在 settings_open。
+        """
         old = getattr(self, "_settings_win", None)
         if old is not None:
             try:
                 if old.winfo_exists():
+                    old.deiconify()
                     old.lift()
                     old.focus_force()
                     return
             except Exception:
                 pass
+        self._build_settings_win()
 
+    # ==================== 设置窗 v2：分组 + 折叠 + 摘要行 ====================
+    # 尺寸全部写死：窗宽 420（中英同宽，英文版不截断全靠这一条硬约束），
+    # 组标题行 30px（展开竖条与它严格等高，多组展开时首尾相接）。
+    S_WIN_W = 420
+    S_HEAD_H = 30
+    S_LEFT = 14          # 标题行左右内边距
+    S_BODY_L = 30        # 内容区左缩进（与标题行文字左缘对齐）
+    S_BODY_R = 14
+    S_LABEL_W = 108      # 行首标签列宽（「提醒冷却」「今日目标」「字号」等）
+    S_GROUP_TITLES = {
+        "judge": "判定", "pomo": "番茄", "alert": "提醒", "startup": "启动",
+        "ui": "界面", "theme": "外观", "privacy": "隐私",
+    }
+    S_SCALE_LABELS = {"compact": "紧凑", "normal": "标准", "large": "大"}
+    S_THRESHOLD_PRESETS = (3, 5, 8, 10)
+    _RESET_KEEP = ("lang", "win_w", "win_h", "tags", "learned", "active_tag")
+
+    def _s_open_keys(self):
+        """读 settings_open：只认合法组 key、去重、空则回落 ["judge"]。"""
+        raw = self.cfg.get("settings_open")
+        out = []
+        if isinstance(raw, list):
+            for k in raw:
+                if isinstance(k, str) and k in SETTINGS_GROUPS and k not in out:
+                    out.append(k)
+        return out or ["judge"]
+
+    def _build_settings_win(self):
+        """设置窗 v2：七组可折叠，默认只展开「判定」。
+
+        窗口 420 宽、不可缩放、带系统标题栏；窗内不再有「设置」大标题
+        （系统标题栏已写明），第一组直接顶上来，上内边距 12。
+        """
         win = tk.Toplevel(self.root)
         self._settings_win = win
         win.title(tr("设置"))
         win.configure(bg=self.BG)
         win.transient(self.root)
-        win.resizable(False, False)
+        win.resizable(False, False)     # 不可缩放，但标题栏可拖动 / 可最小化
         if self.badge_img:
             try:
                 win.iconphoto(True, self.badge_img)
             except Exception:
                 pass
 
-        f_small = ("Microsoft YaHei", 9)
-        f_tiny = ("Microsoft YaHei", 8)
-        on_soft = soft_accent(self.CORAL, self.CARD)
+        self._s_open = self._s_open_keys()
+        self._s_groups = {}
+        self._s_foot_state = "normal"
+        self._s_preview_btn = None
 
-        head = tk.Frame(win, bg=self.CARD)
-        head.pack(fill="x")
-        tk.Label(head, text=tr("设置"), font=("Microsoft YaHei", 11, "bold"),
-                 bg=self.CARD, fg=self.INK).pack(side="left", padx=16, pady=9)
-        tk.Button(head, text="\u2715", font=("Microsoft YaHei", 10), bg=self.CARD,
-                  fg=self.GRAY, relief="flat", bd=0, padx=8, pady=3,
-                  cursor="hand2", activebackground=self.CARD,
-                  command=win.destroy).pack(side="right", padx=(0, 8))
-        tk.Frame(win, bg=self.BORDER, height=1).pack(fill="x")
-
-        body = tk.Frame(win, bg=self.BG)
-        body.pack(fill="both", expand=True, padx=16, pady=(10, 4))
-
-        counter = [0]
-
-        def field(label):
-            tk.Label(body, text=label, font=f_small, bg=self.BG, fg=self.GRAY,
-                     anchor="w").grid(row=counter[0], column=0, sticky="nw",
-                                      padx=(0, 14), pady=6)
-            box = tk.Frame(body, bg=self.BG)
-            box.grid(row=counter[0], column=1, sticky="w", pady=6)
-            counter[0] += 1
-            return box
-
-        def chip(box, text, var, val, cmd):
-            tk.Radiobutton(box, text=text, variable=var, value=val,
-                           indicatoron=0, font=f_small, padx=9, pady=3,
-                           bg=self.NEUTRAL, fg=self.NEUTRAL_FG,
-                           selectcolor=on_soft, activebackground=self.NEUTRAL_HOVER,
-                           relief="flat", bd=0, cursor="hand2",
-                           command=cmd).pack(side="left", padx=(0, 6))
-
-        # 主题
-        tb = field(tr("主题"))
-        self._theme_var = tk.StringVar(value=self.theme["name"])
-        for _key in THEME_ORDER:
-            chip(tb, theme_label(_key, THEMES[_key]["label"]),
-                 self._theme_var, _key, self.on_theme_change)
-
-        # 语言
-        lb = field(tr("语言"))
-        self._lang_var = tk.StringVar(value=get_lang())
-        for _code in ("zh", "en"):
-            chip(lb, LANG_NAMES.get(_code, _code), self._lang_var, _code,
-                 self.on_language_change)
-
-        # 番茄钟
-        pb = field(tr("番茄钟"))
-        self.pomo_var = tk.BooleanVar(value=self.pomo_enabled)
-        tk.Checkbutton(pb, text=tr("番茄钟周期"), variable=self.pomo_var,
-                       font=f_small, bg=self.BG, fg=self.INK,
-                       activebackground=self.BG, selectcolor=self.CARD,
-                       command=self.on_pomo_toggle).pack(side="left")
-        self.lbl_pomo_hint = tk.Label(
-            pb, text=(tr("到点提醒 · 休息免打扰") if self.pomo_enabled
-                      else tr("关闭时只计时，不打断")),
-            font=f_tiny, bg=self.BG, fg=self.GRAY)
-        self.lbl_pomo_hint.pack(side="left", padx=(8, 0))
-
-        # 时长
-        db = field(tr("时长"))
-        self.focus_min_var = tk.StringVar(value=str(self.pomo_focus_sec // 60))
-        self.break_min_var = tk.StringVar(value=str(self.pomo_break_sec // 60))
-        tk.Label(db, text=tr("专注"), font=f_small, bg=self.BG,
-                 fg=self.INK).pack(side="left", padx=(0, 4))
-        for _var, _hi, _gap in ((self.focus_min_var, 120, 14),
-                                (self.break_min_var, 60, 0)):
-            if _gap:
-                pass
-            _sp = tk.Spinbox(db, from_=1, to=_hi, width=4, font=f_small,
-                             textvariable=_var, command=self.on_pomo_change,
-                             bg=self.INPUT_BG, fg=self.INPUT_FG,
-                             insertbackground=self.INK,
-                             relief="solid", bd=1, justify="center")
-            _sp.pack(side="left")
-            _sp.bind("<FocusOut>", lambda e: self.on_pomo_change())
-            tk.Label(db, text=tr("分"), font=f_small, bg=self.BG,
-                     fg=self.INK).pack(side="left", padx=(3, 14))
-            if _hi == 120:
-                tk.Label(db, text=tr("休息"), font=f_small, bg=self.BG,
-                         fg=self.INK).pack(side="left")
-
-        # 隐私
-        vb = field(tr("隐私"))
+        # 变量先建好：窗口关掉后残留的 after 回调也不会 AttributeError
+        self._thr_custom_var = tk.StringVar(
+            value=str(max(2, min(60, int(self.threshold)))))
+        self._cool_var = tk.StringVar(value=str(self.alert_cooldown_min))
+        self.cool_on_var = tk.BooleanVar(
+            value=bool(self.cfg.get("alert_cooldown", False)))
+        self._goal_var = tk.StringVar(
+            value=str(_cfg_int(self.cfg, "pomo_goal", 4, 0, 20)))
+        self.sound_var = tk.BooleanVar(value=bool(self.cfg.get("sound_enabled", True)))
+        self.start_min_var = tk.BooleanVar(
+            value=bool(self.cfg.get("start_minimized", False)))
         self.privacy_var = tk.BooleanVar(
             value=bool(self.cfg["privacy_process_only"]))
-        tk.Checkbutton(vb, text=tr("日志只记进程名（隐藏窗口标题）"),
-                       variable=self.privacy_var, font=f_small,
-                       bg=self.BG, fg=self.INK, activebackground=self.BG,
-                       selectcolor=self.CARD, command=self.on_privacy_change).pack(
-                           anchor="w")
-        lrow = tk.Frame(vb, bg=self.BG)
-        lrow.pack(anchor="w", pady=(3, 0))
-        tk.Label(lrow, text=tr("轮转上限"), font=f_tiny, bg=self.BG,
-                 fg=self.GRAY).pack(side="left", padx=(0, 4))
         self.log_kb_var = tk.StringVar(value=str(self.cfg["log_max_kb"]))
-        _lsp = tk.Spinbox(lrow, from_=64, to=8192, increment=64, width=6,
-                          textvariable=self.log_kb_var, font=f_tiny,
-                          bg=self.INPUT_BG, fg=self.INPUT_FG,
-                          insertbackground=self.INK, relief="solid",
-                          bd=1, justify="center", command=self.on_log_kb_change)
-        _lsp.pack(side="left")
-        _lsp.bind("<FocusOut>", lambda e: self.on_log_kb_change())
-        tk.Label(lrow, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_tiny,
-                 bg=self.BG, fg=self.GRAY).pack(side="left", padx=(4, 0))
+        self.bg_art_var = tk.BooleanVar(value=bool(self.cfg.get("bg_art", True)))
+        self.card_alpha_var = tk.DoubleVar(
+            value=round(_cfg_float(self.cfg, "card_alpha", 0.70, 0.50, 1.0), 2))
+        self._alpha_lbl = None
+        self._alpha_hint = None
+        self._theme_var = tk.StringVar(value=self.theme["name"])
 
-        tk.Frame(win, bg=self.BORDER, height=1).pack(fill="x")
-        foot = tk.Frame(win, bg=self.CARD)
-        foot.pack(fill="x")
-        tk.Button(foot, text=tr("完成"), font=f_small, bg=self.CORAL,
-                  fg=self.ON_PRIMARY, relief="flat", bd=0, padx=18, pady=5,
-                  cursor="hand2", activebackground=self.PRIMARY_HOVER,
-                  command=win.destroy).pack(side="right", padx=12, pady=10)
+        body = tk.Frame(win, bg=self.BG)
+        body.pack(fill="x", pady=(12, 4))       # 第一组直接顶到标题栏下
+        self._s_body = body
+        for idx, key in enumerate(SETTINGS_GROUPS):
+            self._s_add_group(body, idx, key)
 
-        def go(fn):
-            def run():
-                try:
-                    win.destroy()
-                except Exception:
-                    pass
-                try:
-                    fn()
-                except Exception:
-                    pass
-            return run
+        tk.Frame(win, bg=self.BORDER, height=1).pack(fill="x", side="bottom")
+        foot = tk.Frame(win, bg=self.CARD_ALT, height=29)
+        foot.pack(fill="x", side="bottom")
+        foot.pack_propagate(False)
+        self._s_foot = foot
 
-        for _txt, _cmd in ((tr("退出"), self.request_quit),
-                           (tr("使用说明"), self.open_manual),
-                           (tr("我的数据"), self.open_stats)):
-            tk.Button(foot, text=_txt, font=f_small, bg=self.CARD,
-                      fg=self.GRAY, relief="flat", bd=0, padx=8, pady=4,
-                      cursor="hand2", activebackground=self.CARD_ALT,
-                      command=go(_cmd)).pack(side="right", padx=(0, 4), pady=10)
+        self._s_apply_open(resize=False)
+        self._s_render_foot()
+        self._s_refresh_summaries()
 
-        win.update_idletasks()
-        w = win.winfo_reqwidth()
-        try:
-            x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
-            y = self.root.winfo_rooty() + 70
-        except Exception:
-            x = y = 120
-        win.geometry("+%d+%d" % (max(0, x), max(0, y)))
+        h = self._s_target_height(win)
+        pos = getattr(self, "_settings_pos", None)
+        if isinstance(pos, tuple) and len(pos) == 2:
+            x, y = pos
+        else:
+            x = self.root.winfo_rootx() + self.root.winfo_width() - self.S_WIN_W - 14
+            y = self.root.winfo_rooty() + self.root.winfo_height() - h - 58
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        x = max(0, min(x, sw - self.S_WIN_W))
+        y = max(0, min(y, sh - h))
+        win.geometry("%dx%d+%d+%d" % (self.S_WIN_W, h, x, y))
         win.protocol("WM_DELETE_WINDOW", win.destroy)
+        win.lift()
+
+    # ---------- 窗口尺寸 ----------
+    def _screen_avail_h(self, win=None):
+        """屏幕可用高度（扣掉任务栏）。优先 Win32 工作区，失败退回屏高。
+
+        用工作区而不是整屏，是为了让「全展开 726px + 标题栏」在 1366×768
+        这种常见笔记本屏上不钻到任务栏底下。
+        """
+        try:
+            rect = wt.RECT()
+            if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                h = rect.bottom - rect.top
+                if h > 200:
+                    return h
+        except Exception:
+            pass
+        try:
+            return (win or self.root).winfo_screenheight()
+        except Exception:
+            return 900
+
+    def _s_target_height(self, win):
+        """按内容算窗高：全展开超屏时就地收起最早展开的组，不加滚动条。"""
+        try:
+            win.update_idletasks()
+        except Exception:
+            return 371
+        avail = max(240, self._screen_avail_h(win) - 40)
+        changed = False
+        while win.winfo_reqheight() > avail and len(self._s_open) > 1:
+            self._s_open.pop(0)          # 最早展开的那组先收起
+            changed = True
+            self._s_apply_open(resize=False)
+            try:
+                win.update_idletasks()
+            except Exception:
+                break
+        if changed:
+            self.cfg["settings_open"] = list(self._s_open)
+            save_config(self.cfg)
+        try:
+            return min(max(1, win.winfo_reqheight()), avail)
+        except Exception:
+            return 371
+
+    def _s_relayout(self, resize=True):
+        """展开 / 折叠后重排窗口高度（宽固定 420，位置原地不动）。"""
+        win = self._settings_win
+        try:
+            if win is None or not win.winfo_exists():
+                return
+        except Exception:
+            return
+        if not resize:
+            return
+        h = self._s_target_height(win)
+        try:
+            x, y = win.winfo_x(), win.winfo_y()
+        except Exception:
+            return
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        x = max(0, min(x, sw - self.S_WIN_W))
+        y = max(0, min(y, sh - h))
+        try:
+            win.geometry("%dx%d+%d+%d" % (self.S_WIN_W, h, x, y))
+        except Exception:
+            pass
+
+    # ---------- 组 ----------
+    def _s_add_group(self, parent, idx, key):
+        f_small = ("Microsoft YaHei", 9)        # 设置窗固定字号：不跟 ui_scale 放大
+        f_tiny = ("Microsoft YaHei", 8)
+        grp = tk.Frame(parent, bg=self.BG)
+        grp.pack(fill="x")
+        gh = tk.Frame(grp, bg=self.BG, height=self.S_HEAD_H)
+        gh.pack(fill="x")
+        gh.pack_propagate(False)
+        car = tk.Label(gh, text="\u25b6", font=f_small, bg=self.BG, fg=self.GRAY)
+        car.pack(side="left", padx=(self.S_LEFT, 0))
+        title = tk.Label(gh, text=tr(self.S_GROUP_TITLES[key]),
+                         font=("Microsoft YaHei", 9, "bold"), bg=self.BG, fg=self.INK)
+        title.pack(side="left", padx=(2, 0))
+        sumlab = tk.Label(gh, text="", font=f_tiny, bg=self.BG, fg=self.GRAY)
+        sumlab.pack(side="right", padx=(12, self.S_LEFT))
+        bar = tk.Frame(gh, bg=self.PRIMARY, width=2)     # 展开才 place 出来
+        gb = tk.Frame(grp, bg=self.BG)
+        if idx:          # 组间 1px 分隔线绝对定位，不占布局（标题行仍是纯净 30px）
+            tk.Frame(grp, bg=self.TRACK, height=1).place(x=0, y=0, relwidth=1)
+        self._s_groups[key] = {"grp": grp, "gh": gh, "gb": gb, "bar": bar,
+                               "car": car, "title": title, "sum": sumlab}
+
+        def paint(bg, car_fg=None):
+            for w in (gh, car, title, sumlab):
+                try:
+                    w.configure(bg=bg)
+                except Exception:
+                    pass
+            if car_fg is not None:
+                try:
+                    car.configure(fg=car_fg)
+                except Exception:
+                    pass
+
+        def enter(_e):
+            paint(self.NEUTRAL, self.INK)
+
+        def leave(_e):
+            paint(self.BG, self.GRAY)
+
+        def click(_e=None):
+            self._s_toggle(key)
+
+        for w in (gh, car, title, sumlab):
+            try:
+                w.configure(cursor="hand2")
+                w.bind("<Button-1>", click)
+                w.bind("<Enter>", enter)
+                w.bind("<Leave>", leave)
+            except Exception:
+                pass
+
+        builder = getattr(self, "_s_body_" + key, None)
+        if builder is not None:
+            builder(gb)
+
+    def _s_toggle(self, key):
+        if key in self._s_open:
+            self._s_open.remove(key)
+        else:
+            self._s_open.append(key)
+        self.cfg["settings_open"] = list(self._s_open)
+        save_config(self.cfg)
+        self._s_apply_open()
+
+    def _s_apply_open(self, resize=True):
+        """按展开状态 pack / forget 各组内容，并刷新箭头、竖条与摘要。"""
+        for key in SETTINGS_GROUPS:
+            info = self._s_groups.get(key)
+            if not info:
+                continue
+            gb, bar, car = info["gb"], info["bar"], info["car"]
+            try:
+                if key in self._s_open:
+                    if not gb.winfo_manager():
+                        gb.pack(fill="x", padx=(self.S_BODY_L, self.S_BODY_R),
+                                pady=(0, 6))
+                    bar.place(x=0, y=0, relheight=1)
+                    car.configure(text="\u25bc")
+                else:
+                    if gb.winfo_manager():
+                        gb.pack_forget()
+                    bar.place_forget()
+                    car.configure(text="\u25b6")
+            except Exception:
+                pass
+        self._s_refresh_summaries()
+        self._s_sync_preview()
+        if resize:
+            self._s_relayout()
+
+    # ---------- 摘要行 ----------
+    def _s_summary_text(self, key):
+        """折叠行右侧的「值1 · 值2」摘要；展开时隐藏，避免与正文重复。"""
+        if key == "judge":
+            thr = _cfg_int(self.cfg, "threshold", DISTRACT_THRESHOLD, 1, 3600)
+            cool = _cfg_int(self.cfg, "alert_cooldown_min", 5, 1, 30)
+            if not self.cfg.get("alert_cooldown", False):
+                return tr("%d 秒 · 冷却关") % thr
+            return tr("%d 秒 · 冷却 %d 分") % (thr, cool)
+        if key == "pomo":
+            goal = _cfg_int(self.cfg, "pomo_goal", 4, 0, 20)
+            if goal == 0:
+                return tr("不设目标")
+            # 中文摘要按设计稿写成「4 个」；英文补上单位，光一个 4 读不出含义
+            return ("%d pomodoros" % goal) if is_en() else (tr("%d 个") % goal)
+        if key == "alert":
+            on = bool(self.cfg.get("sound_enabled", True))
+            return tr("提示音 · 开") if on else tr("提示音 · 关")
+        if key == "startup":
+            return tr("开") if self.cfg.get("start_minimized") else tr("关")
+        if key == "ui":
+            scale = self.cfg.get("ui_scale", "normal")
+            scale = scale if scale in UI_SCALES else "normal"
+            mode = self.cfg.get("clock_mode", "elapsed")
+            mode = mode if mode in CLOCK_MODES else "elapsed"
+            return "%s · %s" % (tr(self.S_SCALE_LABELS[scale]),
+                                tr("已用时间" if mode == "elapsed" else "剩余时间"))
+        if key == "theme":
+            name = self.theme["name"]
+            txt = theme_label(name, THEMES[name]["label"])
+            if not self.cfg.get("bg_art", True):
+                txt += " · " + tr("插画关")
+            return txt
+        if key == "privacy":
+            kb = _cfg_int(self.cfg, "log_max_kb", 512, 64, 8192)
+            only = bool(self.cfg.get("privacy_process_only", True))
+            return "%s · %d KB" % (tr("仅进程名") if only else tr("完整标题"), kb)
+        return ""
+
+    def _s_refresh_summaries(self):
+        """刷折叠行摘要；设置窗没开过时静默跳过（不抛 AttributeError）。"""
+        groups = getattr(self, "_s_groups", None)
+        if not groups:
+            return
+        opened = getattr(self, "_s_open", None) or []
+        for key, info in groups.items():
+            try:
+                info["sum"].configure(
+                    text=("" if key in opened else self._s_summary_text(key)))
+            except Exception:
+                pass
+
+    # ---------- 基础控件 ----------
+    def _s_lab(self, parent, text):
+        """行首标签列：固定 108px，保证七组左缘严格对齐。"""
+        holder = tk.Frame(parent, bg=self.BG, width=self.S_LABEL_W, height=22)
+        holder.pack(side="left")
+        holder.pack_propagate(False)
+        tk.Label(holder, text=text, font=("Microsoft YaHei", 9), bg=self.BG,
+                 fg=self.INK, anchor="w").pack(fill="both", expand=True)
+        return holder
+
+    def _s_spin(self, parent, var, lo, hi, width=3, cmd=None, step=1):
+        sp = ttk.Spinbox(parent, from_=lo, to=hi, increment=step, width=width,
+                         textvariable=var, font=("Microsoft YaHei", 9),
+                         style="Pomo.TSpinbox", justify="center", command=cmd)
+        if cmd is not None:
+            sp.bind("<FocusOut>", lambda e: cmd())
+
+            def _commit(_e=None):
+                cmd()
+                return "break"
+
+            sp.bind("<Return>", _commit)
+            sp.bind("<KP_Enter>", _commit)
+        return sp
+
+    def _s_int(self, var, lo, hi, default):
+        """读 Spinbox 的值并夹紧回写；空串 / 非数字回退 default。"""
+        try:
+            raw = str(var.get()).strip()
+        except Exception:
+            raw = ""
+        try:
+            v = int(raw)
+        except (TypeError, ValueError):
+            v = default
+        v = max(lo, min(hi, v))
+        try:
+            if raw != str(v):
+                var.set(str(v))
+        except Exception:
+            pass
+        return v
+
+    def _s_seg(self, parent, items, cur, cb):
+        """分段按钮：外框 1px BORDER，内部按钮之间 1px BORDER 分隔。
+
+        选中 = chipsel 底 + INK 字 + 粗体；未选 = input_bg + GRAY 字，hover 转 NEUTRAL。
+        """
+        on_soft = soft_accent(self.CORAL, self.CARD, light=0.70, dark=0.52)
+        f_small = ("Microsoft YaHei", 9)
+        f_bold = ("Microsoft YaHei", 9, "bold")
+        state = {"cur": cur}
+        outer = tk.Frame(parent, bg=self.BORDER)
+        row = tk.Frame(outer, bg=self.INPUT_BG)
+        row.pack(fill="both", expand=True, padx=1, pady=1)
+        btns = []
+        for i, text in enumerate(items):
+            if i:
+                tk.Frame(row, bg=self.BORDER, width=1).pack(side="left", fill="y")
+            b = tk.Button(row, text=text, bd=0, highlightthickness=0, relief="flat",
+                          cursor="hand2", padx=2, pady=4, font=f_small,
+                          bg=self.INPUT_BG, fg=self.GRAY,
+                          activebackground=self.NEUTRAL, activeforeground=self.INK,
+                          command=lambda i=i: cb(i))
+            b.pack(side="left", fill="both", expand=True)
+            btns.append(b)
+
+        def paint(idx):
+            state["cur"] = idx
+            for j, b in enumerate(btns):
+                sel = (j == idx)
+                try:
+                    b.configure(font=(f_bold if sel else f_small),
+                                bg=(on_soft if sel else self.INPUT_BG),
+                                fg=(self.INK if sel else self.GRAY))
+                except Exception:
+                    pass
+
+        def on_enter(j):
+            if j != state["cur"]:
+                try:
+                    btns[j].configure(bg=self.NEUTRAL, fg=self.INK)
+                except Exception:
+                    pass
+
+        def on_leave(j):
+            if j != state["cur"]:
+                try:
+                    btns[j].configure(bg=self.INPUT_BG, fg=self.GRAY)
+                except Exception:
+                    pass
+
+        for j, b in enumerate(btns):
+            b.bind("<Enter>", lambda e, j=j: on_enter(j))
+            b.bind("<Leave>", lambda e, j=j: on_leave(j))
+        outer.set_idx = paint
+        paint(cur)
+        return outer
+
+    def _s_mini(self, parent, text, cmd, danger=False):
+        """页脚 / 行内小按钮：1px 描边，禁用态交给调用方置灰。"""
+        return tk.Button(
+            parent, text=text, font=("Microsoft YaHei", 8), bd=0, relief="flat",
+            bg=self.NEUTRAL, fg=(self.PRIMARY if danger else self.NEUTRAL_FG),
+            activebackground=self.NEUTRAL_HOVER,
+            activeforeground=(self.PRIMARY if danger else self.INK),
+            disabledforeground=self.FAINT, padx=8, pady=1, cursor="hand2",
+            command=cmd, highlightthickness=1,
+            highlightbackground=(self.PRIMARY if danger else self.BORDER),
+            highlightcolor=(self.PRIMARY if danger else self.BORDER))
+
+    def _s_chip(self, parent, text, sel, cmd):
+        on_soft = soft_accent(self.CORAL, self.CARD, light=0.70, dark=0.52)
+        return tk.Button(
+            parent, text=text,
+            font=("Microsoft YaHei", 9, "bold") if sel else ("Microsoft YaHei", 9),
+            bg=(on_soft if sel else self.NEUTRAL),
+            fg=(self.INK if sel else self.NEUTRAL_FG),
+            relief="flat", bd=0, highlightthickness=0, padx=8, pady=3, anchor="w",
+            cursor="hand2",
+            activebackground=(on_soft if sel else self.NEUTRAL_HOVER),
+            activeforeground=self.INK, command=cmd)
+
+    def _s_check(self, parent, text, var, cmd):
+        return tk.Checkbutton(parent, text=text, variable=var,
+                              font=("Microsoft YaHei", 9), bg=self.BG, fg=self.INK,
+                              activebackground=self.BG, activeforeground=self.INK,
+                              selectcolor=self.CARD, bd=0, highlightthickness=0,
+                              anchor="w", cursor="hand2", command=cmd)
+
+    def _s_slider(self, parent, var, lo, hi, cmd, width=118):
+        """自绘细滑块：ttk.Scale 在 clam 下槽和钮都上不了色，画一个更稳。"""
+        holder = tk.Frame(parent, bg=self.BG, width=width, height=18)
+        holder.pack_propagate(False)
+        c = tk.Canvas(holder, width=width, height=18, bg=self.BG,
+                      highlightthickness=0, bd=0, cursor="hand2")
+        c.pack(fill="both", expand=True)
+        pad = 7
+
+        def _val():
+            try:
+                return float(var.get())
+            except Exception:
+                return lo
+
+        def paint(_e=None):
+            try:
+                c.delete("all")
+                v = _val()
+                k = 0.0 if hi <= lo else max(0.0, min(1.0, (v - lo) / float(hi - lo)))
+                x = pad + k * (width - pad * 2)
+                c.create_line(pad, 9, width - pad, 9, fill=self.TRACK, width=4,
+                              capstyle="round")
+                if x - pad > 1:
+                    c.create_line(pad, 9, x, 9, fill=self.PRIMARY, width=4,
+                                  capstyle="round")
+                c.create_oval(x - 6, 3, x + 6, 15, fill=self.CARD,
+                              outline=self.PRIMARY, width=2)
+            except Exception:
+                pass
+
+        def set_x(px):
+            k = (px - pad) / float(max(1, width - pad * 2))
+            v = lo + max(0.0, min(1.0, k)) * (hi - lo)
+            v = round(v * 20) / 20.0          # 5% 一档，拖起来不抖
+            if abs(v - _val()) < 1e-9:
+                return
+            var.set(v)
+            paint()
+            if cmd:
+                cmd(v)
+
+        c.bind("<Button-1>", lambda e: set_x(e.x))
+        c.bind("<B1-Motion>", lambda e: set_x(e.x))
+        try:
+            var.trace_add("write", lambda *a: paint())
+        except Exception:
+            pass
+        paint()
+        return holder
+
+    # ---------- 各组内容 ----------
+    def _s_body_judge(self, gb):
+        f_small = ("Microsoft YaHei", 9)
+        f_tiny = ("Microsoft YaHei", 8)
+        presets = self.S_THRESHOLD_PRESETS
+        thr = _cfg_int(self.cfg, "threshold", DISTRACT_THRESHOLD, 1, 3600)
+        cur = presets.index(thr) if thr in presets else 4
+        tk.Label(gb, text=tr("连续离开多久算分心"), font=f_small, bg=self.BG,
+                 fg=self.INK, anchor="w").pack(fill="x")
+        items = [tr("%d 秒") % s for s in presets] + [tr("自定义")]
+        seg = self._s_seg(gb, items, cur, self._s_on_threshold)
+        seg.pack(fill="x", pady=(6, 0))
+        self._s_groups["judge"]["seg"] = seg
+
+        crow = tk.Frame(gb, bg=self.BG)
+        tk.Label(crow, text=tr("自定义"), font=f_tiny, bg=self.BG,
+                 fg=self.GRAY).pack(side="left")
+        self._s_spin(crow, self._thr_custom_var, 2, 60, width=3,
+                     cmd=self._s_on_custom_threshold).pack(side="left", padx=(6, 0))
+        tk.Label(crow, text=tr("秒 · 范围 2–60"), font=f_tiny, bg=self.BG,
+                 fg=self.GRAY).pack(side="left", padx=(6, 0))
+        self._s_groups["judge"]["custom_row"] = crow
+        if cur == 4:
+            crow.pack(fill="x", pady=(6, 0))
+
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x", pady=(10, 0))
+        self._s_lab(row, tr("提醒冷却"))
+        self._s_check(row, tr("开启"), self.cool_on_var,
+                      self._s_on_cool_on).pack(side="left")
+        tk.Label(row, text=tr("关掉 = 每次分心都弹"), font=f_tiny, bg=self.BG,
+                 fg=self.FAINT).pack(side="left", padx=(6, 0))
+
+        # 只有开着冷却才显示「多少分钟内不再弹」，关着时整行收起来
+        crow2 = tk.Frame(gb, bg=self.BG)
+        tk.Label(crow2, text=tr("同一窗口"), font=f_small, bg=self.BG,
+                 fg=self.INK).pack(side="left")
+        self._s_spin(crow2, self._cool_var, 1, 30, width=3,
+                     cmd=self._s_on_cooldown).pack(side="left", padx=(6, 0), pady=1)
+        tk.Label(crow2, text=tr("分钟内不再弹"), font=f_small, bg=self.BG,
+                 fg=self.INK).pack(side="left", padx=(6, 0))
+        self._s_groups["judge"]["cool_row"] = crow2
+        if self.cool_on_var.get():
+            crow2.pack(fill="x", padx=(self.S_LABEL_W, 0), pady=(6, 0))
+
+        tk.Label(gb, text=tr("检测间隔 2 秒 · 高级项，暂不开放"), font=f_tiny,
+                 bg=self.BG, fg=self.FAINT, anchor="w").pack(fill="x", pady=(6, 0))
+
+    def _s_body_pomo(self, gb):
+        f_small = ("Microsoft YaHei", 9)
+        f_tiny = ("Microsoft YaHei", 8)
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x")
+        self._s_lab(row, tr("今日目标"))
+        self._s_spin(row, self._goal_var, 0, 20, width=3,
+                     cmd=self._s_on_goal).pack(side="left", pady=1)
+        tk.Label(row, text=tr("个番茄"), font=f_small, bg=self.BG,
+                 fg=self.INK).pack(side="left", padx=(6, 0))
+        tk.Label(row, text=tr("0 = 不设目标"), font=f_tiny, bg=self.BG,
+                 fg=self.FAINT).pack(side="left", padx=(8, 0))
+
+    def _s_body_alert(self, gb):
+        f_tiny = ("Microsoft YaHei", 8)
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x")
+        self._s_check(row, tr("提示音"), self.sound_var,
+                      self._s_on_sound).pack(side="left")
+        btn = self._s_mini(row, tr("试听"), self._s_preview)
+        btn.pack(side="right")
+        self._s_preview_btn = btn
+        tk.Label(row, text=tr("分心提醒与番茄到点都响一声"), font=f_tiny, bg=self.BG,
+                 fg=self.GRAY, anchor="w").pack(side="left", padx=(6, 6),
+                                                fill="x", expand=True)
+        self._s_sync_preview()
+
+    def _s_body_startup(self, gb):
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x")
+        self._s_check(row, tr("开始专注后最小化"), self.start_min_var,
+                      self._s_on_start_min).pack(side="left")
+
+    def _s_body_ui(self, gb):
+        scale = self.cfg.get("ui_scale", "normal")
+        scale = scale if scale in UI_SCALES else "normal"
+        mode = self.cfg.get("clock_mode", "elapsed")
+        mode = mode if mode in CLOCK_MODES else "elapsed"
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x")
+        self._s_lab(row, tr("字号"))
+        ctl = tk.Frame(row, bg=self.BG)
+        ctl.pack(side="left", fill="x", expand=True)
+        self._s_seg(ctl, [tr("紧凑"), tr("标准"), tr("大")],
+                    UI_SCALES.index(scale), self._s_on_scale).pack(fill="x")
+        row2 = tk.Frame(gb, bg=self.BG)
+        row2.pack(fill="x", pady=(8, 0))
+        self._s_lab(row2, tr("时钟显示"))
+        ctl2 = tk.Frame(row2, bg=self.BG)
+        ctl2.pack(side="left", fill="x", expand=True)
+        self._s_seg(ctl2, [tr("已用时间"), tr("剩余时间")],
+                    CLOCK_MODES.index(mode), self._s_on_clock).pack(fill="x")
+
+    def _s_body_theme(self, gb):
+        grid = tk.Frame(gb, bg=self.BG)
+        grid.pack(fill="x")
+        grid.columnconfigure(0, weight=1, uniform="chip")
+        grid.columnconfigure(1, weight=1, uniform="chip")
+        for i, key in enumerate(THEME_ORDER):
+            chip = self._s_chip(grid, theme_label(key, THEMES[key]["label"]),
+                                key == self.theme["name"],
+                                lambda k=key: self.on_theme_change(k))
+            chip.grid(row=i // 2, column=i % 2, sticky="ew",
+                      padx=(0, 5) if i % 2 == 0 else (0, 0), pady=(0, 5))
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x", pady=(3, 0))
+        self._s_check(row, tr("背景插画（整窗底图）"), self.bg_art_var,
+                      self.on_bg_art_change).pack(side="left")
+        # 卡片不透明度：拖动即时变，停手 90ms 再落盘重绘（全窗走一遍颜色很贵）
+        row_a = tk.Frame(gb, bg=self.BG)
+        row_a.pack(fill="x", pady=(6, 0))
+        self._s_lab(row_a, tr("卡片不透明度"))
+        ctl_a = tk.Frame(row_a, bg=self.BG)
+        ctl_a.pack(side="left", fill="x", expand=True)
+        self._s_slider(ctl_a, self.card_alpha_var, 0.50, 1.00,
+                       self.on_card_alpha_change).pack(side="left")
+        self._alpha_lbl = tk.Label(
+            ctl_a, text="%d%%" % round(self.card_alpha_var.get() * 100),
+            font=("Microsoft YaHei", 9), bg=self.BG, fg=self.INK, width=5, anchor="w")
+        self._alpha_lbl.pack(side="left", padx=(6, 0))
+        self._alpha_hint = tk.Label(
+            ctl_a, text=tr("越低越透出底图") if self.cfg.get("bg_art", True)
+            else tr("插画关，不生效"),
+            font=("Microsoft YaHei", 8), bg=self.BG, fg=self.FAINT)
+        self._alpha_hint.pack(side="left", padx=(2, 0))
+
+    def _s_body_privacy(self, gb):
+        f_tiny = ("Microsoft YaHei", 8)
+        row = tk.Frame(gb, bg=self.BG)
+        row.pack(fill="x")
+        self._s_check(row, tr("日志只记进程名（隐藏窗口标题）"),
+                      self.privacy_var, self.on_privacy_change).pack(side="left")
+        row2 = tk.Frame(gb, bg=self.BG)
+        row2.pack(fill="x", pady=(8, 0))
+        self._s_lab(row2, tr("轮转上限"))
+        self._s_spin(row2, self.log_kb_var, 64, 8192, width=4, step=64,
+                     cmd=self.on_log_kb_change).pack(side="left", pady=1)
+        tk.Label(row2, text=tr("KB · 超限自动归档 .1/.2/.3"), font=f_tiny,
+                 bg=self.BG, fg=self.GRAY).pack(side="left", padx=(6, 0))
+
+    # ---------- 各组回调 ----------
+    def _s_apply_threshold(self, value):
+        value = max(1, min(3600, int(value)))
+        self.threshold = value
+        self.cfg["threshold"] = value
+        save_config(self.cfg)
+        self._refresh_threshold_hint()
+        self._s_refresh_summaries()
+
+    def _s_on_threshold(self, idx):
+        """选档：3/5/8/10 秒直接落盘；「自定义」只展开右侧数字框。"""
+        info = self._s_groups.get("judge") or {}
+        seg = info.get("seg")
+        if seg is not None:
+            try:
+                seg.set_idx(idx)
+            except Exception:
+                pass
+        crow = info.get("custom_row")
+        presets = self.S_THRESHOLD_PRESETS
+        if idx < len(presets):
+            if crow is not None and crow.winfo_manager():
+                crow.pack_forget()
+            self._s_apply_threshold(presets[idx])
+        else:
+            if crow is not None and not crow.winfo_manager():
+                crow.pack(fill="x", pady=(6, 0))
+        self._s_relayout()
+
+    def _s_on_custom_threshold(self):
+        v = self._s_int(self._thr_custom_var, 2, 60, 5)
+        info = self._s_groups.get("judge") or {}
+        seg = info.get("seg")
+        if seg is not None:
+            try:
+                seg.set_idx(4)
+            except Exception:
+                pass
+        crow = info.get("custom_row")
+        if crow is not None and not crow.winfo_manager():
+            crow.pack(fill="x", pady=(6, 0))
+        self._s_apply_threshold(v)
+
+    def _s_sync_alpha_hint(self):
+        """插画关着时，不透明度这一项没有可透的东西，把说明改成实话。"""
+        hint = getattr(self, "_alpha_hint", None)
+        if hint is None:
+            return
+        try:
+            on = bool(self.cfg.get("bg_art", True))
+            hint.configure(text=tr("越低越透出底图") if on
+                           else tr("插画关，不生效"))
+        except Exception:
+            pass
+
+    def _s_on_cool_on(self):
+        """冷却总开关：关掉后每次分心都弹；顺带收起 / 展开分钟数那一行。"""
+        self.cfg["alert_cooldown"] = bool(self.cool_on_var.get())
+        save_config(self.cfg)
+        self._s_sync_cool_row()
+        self._s_refresh_summaries()
+
+    def _s_sync_cool_row(self):
+        info = (getattr(self, "_s_groups", None) or {}).get("judge") or {}
+        row = info.get("cool_row")
+        if row is None:
+            return
+        try:
+            if self.cool_on_var.get():
+                if not row.winfo_manager():
+                    row.pack(fill="x", padx=(self.S_LABEL_W, 0), pady=(6, 0))
+            else:
+                if row.winfo_manager():
+                    row.pack_forget()
+        except Exception:
+            return
+        self._s_relayout()       # 多一行 / 少一行，窗口高度跟着变
+
+    def _s_on_cooldown(self):
+        v = self._s_int(self._cool_var, 1, 30, 5)
+        self.alert_cooldown_min = v
+        self.cfg["alert_cooldown_min"] = v
+        save_config(self.cfg)
+        self._s_refresh_summaries()
+
+    def _s_on_goal(self):
+        v = self._s_int(self._goal_var, 0, 20, 4)
+        self.cfg["pomo_goal"] = v
+        save_config(self.cfg)
+        try:
+            self._draw_tomatoes(self.stat_tomatoes, True)
+        except Exception:
+            pass
+        self._s_refresh_summaries()
+
+    def _s_on_sound(self):
+        self.cfg["sound_enabled"] = bool(self.sound_var.get())
+        save_config(self.cfg)
+        self._s_sync_preview()
+        self._s_refresh_summaries()
+
+    def _s_sync_preview(self):
+        """提示音关闭时「试听」置灰（禁用态），避免点了没反应。"""
+        btn = getattr(self, "_s_preview_btn", None)
+        if btn is None:
+            return
+        on = bool(self.cfg.get("sound_enabled", True))
+        try:
+            btn.configure(state=("normal" if on else "disabled"),
+                          bg=(self.NEUTRAL if on else self.CARD_ALT),
+                          fg=(self.NEUTRAL_FG if on else self.FAINT),
+                          disabledforeground=self.FAINT,
+                          highlightbackground=(self.BORDER),
+                          cursor=("hand2" if on else "arrow"))
+        except Exception:
+            pass
+
+    def _s_preview(self):
+        self._beep()
+
+    def _s_on_start_min(self):
+        self.cfg["start_minimized"] = bool(self.start_min_var.get())
+        save_config(self.cfg)
+        self._s_refresh_summaries()
+
+    def on_card_alpha_change(self, value):
+        """卡片不透明度：拖动只改内存 + 数字，停手 90ms 再统一重绘。"""
+        try:
+            v = max(0.50, min(1.00, round(float(value), 2)))
+        except (TypeError, ValueError):
+            return
+        self.cfg["card_alpha"] = v
+        if getattr(self, "_alpha_lbl", None) is not None:
+            try:
+                self._alpha_lbl.configure(text="%d%%" % round(v * 100))
+            except Exception:
+                pass
+        if self._alpha_job:
+            try:
+                self.root.after_cancel(self._alpha_job)
+            except Exception:
+                pass
+        try:
+            self._alpha_job = self.root.after(90, self._commit_card_alpha)
+        except Exception:
+            self._alpha_job = None
+
+    def _commit_card_alpha(self):
+        """重算全窗颜色：只换卡片色，底图 / 图表 / 设置窗一律不动（动了就闪）。"""
+        self._alpha_job = None
+        save_config(self.cfg)
+        try:
+            self._apply_theme(self.theme["name"], persist=False,
+                              redraw_art=False, redraw_chart=False,
+                              refresh_settings=False, light=True)
+        except Exception:
+            pass
+        self._s_refresh_summaries()
+
+    def _s_on_scale(self, idx):
+        value = UI_SCALES[idx] if 0 <= idx < len(UI_SCALES) else "normal"
+        if value == self.cfg.get("ui_scale"):
+            return
+        self.cfg["ui_scale"] = value
+        save_config(self.cfg)
+        # 整窗重建会销毁当前设置窗：延后一拍，别在自家回调里拆自己
+        try:
+            self.root.after(10, self._s_apply_scale)
+        except Exception:
+            pass
+
+    def _s_apply_scale(self):
+        """字号切换：整窗重建主界面，计时 / 连续专注 / 统计 / 番茄数全部保留。"""
+        value = self.cfg.get("ui_scale", "normal")
+        reopen = self._s_remember_pos()
+        self._build_ui(rebuild=True)
+        self._refit_main_window()
+        if reopen:                       # 重建会把设置窗一起销毁，这里按原位重开
+            self._s_reopen_settings()
+        self.trace(tr("字号：") + tr(self.S_SCALE_LABELS.get(value, "标准")))
+
+    def on_bg_art_change(self):
+        """整窗底图开关：就地挂 / 摘画布 + 重算卡片色，不重建界面（重建会白闪）。"""
+        want = bool(self.bg_art_var.get())
+        if want == bool(self.cfg.get("bg_art", True)):
+            self._s_refresh_summaries()
+            return
+        self.cfg["bg_art"] = want
+        save_config(self.cfg)
+        self._s_apply_bg_art()
+
+    def _s_apply_bg_art(self):
+        """底图开关的实际动作：挂 / 摘画布，再只把卡片色换一遍。"""
+        if self.cfg.get("bg_art", True):
+            self._mount_art_bg()
+        else:
+            self._unmount_art_bg()
+        self._apply_theme(self.theme["name"], persist=False,
+                          redraw_art=False, redraw_chart=False,
+                          refresh_settings=False)
+        self._s_sync_alpha_hint()
+        self._s_refresh_summaries()
+        self.trace(tr("背景插画：") + (tr("开") if self.cfg.get("bg_art") else tr("关")))
+
+    def _s_remember_pos(self):
+        """记下设置窗位置并返回「它是否开着」，供整窗重建后原样重开。"""
+        try:
+            w = self._settings_win
+            if w is not None and w.winfo_exists():
+                self._settings_pos = (w.winfo_x(), w.winfo_y())
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _s_reopen_settings(self):
+        try:
+            self.root.after(10, self.open_settings)
+        except Exception:
+            pass
+
+    def _s_on_clock(self, idx):
+        mode = CLOCK_MODES[idx] if 0 <= idx < len(CLOCK_MODES) else "elapsed"
+        if mode == self.cfg.get("clock_mode"):
+            return
+        self.cfg["clock_mode"] = mode
+        save_config(self.cfg)
+        try:
+            self._draw_timer()
+        except Exception:
+            pass
+        self._s_refresh_summaries()
+
+    # ---------- 页脚 ----------
+    def _s_render_foot(self):
+        foot = getattr(self, "_s_foot", None)
+        if foot is None:
+            return
+        for w in foot.winfo_children():
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        f_tiny = ("Microsoft YaHei", 8)
+        if self._s_foot_state == "confirm":
+            tk.Label(foot, text=tr("恢复默认？全部设置将回到初始值"), font=f_tiny,
+                     bg=self.CARD_ALT, fg=self.RED, anchor="w").pack(
+                         side="left", padx=(14, 8))
+            self._s_mini(foot, tr("恢复"), self._s_do_reset, danger=True).pack(
+                side="right", padx=(0, 14), pady=4)
+            self._s_mini(foot, tr("取消"), self._s_cancel_reset).pack(
+                side="right", padx=(6, 6), pady=4)
+        else:
+            link = tk.Button(foot, text=tr("恢复默认设置"), font=f_tiny,
+                             bg=self.CARD_ALT, fg=self.GRAY, bd=0, relief="flat",
+                             activebackground=self.CARD_ALT,
+                             activeforeground=self.PRIMARY, cursor="hand2",
+                             padx=0, pady=0, command=self._s_ask_reset)
+            link.pack(side="left", padx=(14, 0))
+            tk.Label(foot, text=tr("改动立即生效 · 自动保存"), font=f_tiny,
+                     bg=self.CARD_ALT, fg=self.GRAY).pack(side="right",
+                                                          padx=(0, 14))
+
+    def _s_ask_reset(self):
+        self._s_foot_state = "confirm"
+        self._s_render_foot()
+
+    def _s_cancel_reset(self):
+        self._s_foot_state = "normal"
+        self._s_render_foot()
+
+    def _s_do_reset(self):
+        self._s_foot_state = "normal"
+        self._restore_defaults()
+
+    def _restore_defaults(self):
+        """恢复默认设置：语言 / 窗口尺寸 / 标签 / 已记住的规则保留，其余回初始值。"""
+        old_theme = self.theme["name"]
+        old_scale = self.cfg.get("ui_scale", "normal")
+        old_art = bool(self.cfg.get("bg_art", True))
+        try:
+            old_alpha = float(self.cfg.get("card_alpha", 0.70))
+        except (TypeError, ValueError):
+            old_alpha = 0.70
+        reopen = self._s_remember_pos()
+        keep = {}
+        for k in self._RESET_KEEP:
+            if k in self.cfg:
+                keep[k] = copy.deepcopy(self.cfg[k])
+        self.cfg = copy.deepcopy(DEFAULT_CONFIG)
+        self.cfg.update(keep)
+        self.cfg["lang"] = get_lang()          # 语言不重置，界面文案无需重建
+        self.cfg["tags"] = keep.get("tags") or list(TAGS_BY_LANG.get(get_lang(), []))
+        # 运行态参数跟着回默认（阈值 / 轮询 / 番茄 / 日志 / 提醒冷却）
+        self.threshold = _cfg_int(self.cfg, "threshold", DISTRACT_THRESHOLD, 1, 3600)
+        self.poll = _cfg_int(self.cfg, "poll", POLL_INTERVAL, 1, 60)
+        self.alert_cooldown_min = _cfg_int(self.cfg, "alert_cooldown_min", 5, 1, 30)
+        self.pomo_enabled = bool(self.cfg.get("pomo_enabled", False))
+        self.pomo_focus_sec = 60 * _cfg_int(
+            self.cfg, "pomo_focus_min", POMO_FOCUS_MIN, 1, 120)
+        self.pomo_break_sec = 60 * _cfg_int(
+            self.cfg, "pomo_break_min", POMO_BREAK_MIN, 1, 60)
+        configure_logging(self.cfg)
+        save_config(self.cfg)
+
+        # 底图 / 不透明度回到默认值：就地挂摘画布，再只换一遍卡片色
+        art_changed = old_art != bool(self.cfg.get("bg_art", True))
+        try:
+            alpha_changed = abs(old_alpha - float(
+                self.cfg.get("card_alpha", 0.70))) > 1e-6
+        except (TypeError, ValueError):
+            alpha_changed = True
+        if art_changed:
+            if self.cfg.get("bg_art", True):
+                self._mount_art_bg()
+            else:
+                self._unmount_art_bg()
+        if (art_changed or alpha_changed) and old_theme == self.cfg["theme"]:
+            self._apply_theme(self.cfg["theme"], persist=False,
+                              redraw_art=False, refresh_settings=False,
+                              light=True)
+
+        if old_theme != self.cfg["theme"]:
+            self._apply_theme(self.cfg["theme"])     # 换肤 + 重开设置窗
+        if old_scale != self.cfg.get("ui_scale", "normal"):
+            self._build_ui(rebuild=True)
+            self._refit_main_window()
+        else:
+            self._sync_reset_widgets()
+        self._refresh_threshold_hint()
+        try:
+            self._draw_timer()
+        except Exception:
+            pass
+        # 设置窗控件要跟着回默认值：整窗重建（位置与展开状态原样保留）
+        if reopen:
+            try:
+                w = self._settings_win
+                if w is not None and w.winfo_exists():
+                    w.destroy()
+            except Exception:
+                pass
+            self._settings_win = None
+            self._s_reopen_settings()
+        self.trace(tr("已恢复默认设置"))
+
+    def _sync_reset_widgets(self):
+        """不重建主窗时，把被恢复的番茄设置同步回界面控件。"""
+        try:
+            if getattr(self, "pomo_var", None) is not None:
+                self.pomo_var.set(self.pomo_enabled)
+            if getattr(self, "focus_min_var", None) is not None:
+                self.focus_min_var.set(str(self.pomo_focus_sec // 60))
+            if getattr(self, "break_min_var", None) is not None:
+                self.break_min_var.set(str(self.pomo_break_sec // 60))
+            if getattr(self, "lbl_pomo_hint", None) is not None:
+                self.lbl_pomo_hint.configure(text=self._pomo_hint_text(False))
+            self._fit_pomo_band()
+            self._sync_pause_button()
+            self._render_tag_chips()
+        except Exception:
+            pass
+
+
+    def _refresh_settings_window(self):
+        """主题变化后重建设置窗（Toplevel 不参与主窗的配色遍历），保留其位置。"""
+        w = getattr(self, "_settings_win", None)
+        if w is None:
+            return
+        try:
+            if not w.winfo_exists():
+                self._settings_win = None
+                return
+            self._settings_pos = (w.winfo_x(), w.winfo_y())
+            w.destroy()
+        except Exception:
+            pass
+        self._settings_win = None
+        try:
+            self.root.after(10, self.open_settings)
+        except Exception:
+            pass
 
     def _fit_text_widths(self, host=None):
         """按当前语言的实际字宽修正写死的字符宽度。
@@ -2393,6 +3916,345 @@ class FocusGuard:
         except Exception:
             pass
 
+    # ---------- 整窗底图（主题插画）：内容区最底层，视觉上钉在窗口、内容从图上滑过 ----------
+    def _art_viewport(self):
+        """返回 (视口宽, 视口高, 内容总高, 滚动偏移)。"""
+        try:
+            cw = max(1, int(self.scroll_canvas.winfo_width()))
+            ch = max(1, int(self.scroll_canvas.winfo_height()))
+            total = max(1, int(self.content.winfo_height()))
+            off = int(round(float(self._sb_first) * total))
+        except Exception:
+            return 676, 835, 900, 0
+        # 内容装得下时以内容高为准（画布贴内容底，别拖到窗口外面去）
+        return cw, min(ch, total), total, max(0, min(off, total - ch))
+
+    def _build_art_bg(self, parent):
+        """在内容区垫一块画布：必须先于所有卡片创建，才能压在最下面。"""
+        # 字段先全部归零：底图画不出来时，_on_art_configure / _draw_art_bg 也要能安全跑
+        self._art_item = None
+        self._art_photo = None
+        self._art_key = None
+        self._art_job = None
+        self._art_cache_key = None
+        self._art_cache_im = None
+        self._art_src = None
+        self._art_src_name = None
+        try:
+            c = tk.Canvas(parent, bg=self.BG, highlightthickness=0, bd=0)
+            c.place(x=0, y=0, relwidth=1, height=1)
+            self.art_canvas = c
+        except Exception:
+            self.art_canvas = None
+
+    def _mount_art_bg(self):
+        """就地挂上底图（不重建界面）：补底部透气区、垫画布并压到最底层。"""
+        self._art_avg_cache = {}
+        c = getattr(self, "art_canvas", None)
+        try:
+            alive = c is not None and c.winfo_exists()
+        except Exception:
+            alive = False
+        if alive:
+            return
+        try:
+            self._art_gap = tk.Frame(self.content, bg=self.BG,
+                                     height=ART_BOTTOM_GAP)
+            self._art_gap.pack(side="bottom", fill="x")
+        except Exception:
+            self._art_gap = None
+        self._build_art_bg(self.content)
+        self._art_key = None
+        self._art_cache_key = None
+        self._art_cache_im = None
+        try:
+            # Canvas.lower() 是「降低画布里的图元」，这里要降的是控件本身
+            tk.Misc.lower(self.art_canvas)
+        except Exception:
+            pass
+        self._draw_art_bg(force=True)
+
+
+    def _unmount_art_bg(self):
+        """就地摘掉底图：销毁画布与透气区，卡片回到纯主题色。"""
+        self._art_avg_cache = {}
+        for name in ("art_canvas", "_art_gap"):
+            w = getattr(self, name, None)
+            try:
+                if w is not None and w.winfo_exists():
+                    w.destroy()
+            except Exception:
+                pass
+        self.art_canvas = None
+        self._art_gap = None
+        self._art_item = None
+        self._art_photo = None
+        self._art_key = None
+        self._art_job = None
+        # 原图解码占十几 MB，底图关掉就释放；再开时重新解码（几十毫秒）
+        self._art_src = None
+        self._art_src_name = None
+        self._art_cache_key = None
+        self._art_cache_im = None
+
+
+    def _art_source(self):
+        """按当前主题取插画原图；同一主题只解码一次，切主题才换。"""
+        name = self.theme["name"]
+        fn = BG_ART_FILES.get(name)
+        if not fn:
+            return None
+        path = os.path.join(BG_ART_DIR, fn)
+        if not os.path.isfile(path):
+            return None
+        if getattr(self, "_art_src_name", None) == name and self._art_src is not None:
+            return self._art_src
+        try:
+            from PIL import Image
+            im = Image.open(path).convert("RGB")
+        except Exception:
+            return None
+        self._art_src = im
+        self._art_src_name = name
+        return im
+
+    def _sync_art_bg(self):
+        """画布跟着滚动偏移反向走，看起来钉在窗口上，卡片从图上滑过。"""
+        c = getattr(self, "art_canvas", None)
+        if c is None:
+            return
+        try:
+            if not c.winfo_exists():
+                return
+            cw, ch, _total, off = self._art_viewport()
+            c.place_configure(x=0, y=off, relwidth=0, width=cw, height=ch)
+        except Exception:
+            pass
+
+    def _on_art_configure(self, _event=None):
+        """视口尺寸变了：先把画布对齐到新视口，重绘留到尺寸稳定后（防抖）。"""
+        c = getattr(self, "art_canvas", None)
+        if c is not None:
+            try:
+                if c.winfo_exists():
+                    self._sync_art_bg()
+            except Exception:
+                pass
+        if getattr(self, "_art_key", None) is None:
+            self._draw_art_bg()
+            return
+        if getattr(self, "_art_job", None):
+            try:
+                self.root.after_cancel(self._art_job)
+            except Exception:
+                pass
+        try:
+            self._art_job = self.root.after(120, self._draw_art_bg)
+        except Exception:
+            self._art_job = None
+
+    def _art_compose(self, cw, ch):
+        """合成底图（氛围层 + 清晰层）；同一「主题 + 尺寸」只算一次。"""
+        key = (self.theme["name"], cw, ch, self.BG)
+        if (key == getattr(self, "_art_cache_key", None)
+                and getattr(self, "_art_cache_im", None) is not None):
+            return self._art_cache_im
+        src = self._art_source()
+        if src is None:
+            return None
+        try:
+            from PIL import Image, ImageFilter
+            base = tuple(int(self.BG[i:i + 2], 16) for i in (1, 3, 5))
+            # 氛围层：同一张图 cover 到整块画布、重模糊后淡压进底色，
+            # 卡片缝隙里就是纸感而不是死白（竖窗只装得下原图一半高度）。
+            sc = max(cw / float(src.width), ch / float(src.height))
+            aw = max(cw, int(round(src.width * sc)))
+            ah = max(ch, int(round(src.height * sc)))
+            amb = src.resize((aw, ah), Image.LANCZOS)
+            ax = max(0, (aw - cw) // 2)
+            amb = amb.crop((ax, max(0, ah - ch), ax + cw, max(0, ah - ch) + ch))
+            amb = amb.filter(ImageFilter.GaussianBlur(26))
+            canvas_im = Image.blend(Image.new("RGB", (cw, ch), base), amb, ART_VEIL)
+
+            # 清晰层：按宽度铺满、贴底；上沿渐隐进氛围层，不出现硬切线
+            nh = max(1, int(round(src.height * cw / float(src.width))))
+            im = src.resize((cw, nh), Image.LANCZOS)
+            if nh >= ch:
+                im = im.crop((0, nh - ch, cw, nh))   # 图比视口高：裁掉上方
+                y0 = 0
+            else:
+                y0 = ch - nh                          # 图比视口矮：贴底，上方留氛围
+            fade = min(ART_FADE_H, max(1, im.height - 1))
+            grad = Image.new("L", (1, fade))
+            grad.putdata([max(0, min(255, int(255 * (y / float(fade)))))
+                          for y in range(fade)])
+            mask = Image.new("L", (cw, im.height), 255)
+            mask.paste(grad.resize((cw, fade)), (0, 0))
+            im = im.convert("RGB")
+            canvas_im.paste(im, (0, y0), mask)
+            # 只缓存最后一张：换主题 / 拉伸窗口时旧图直接丢掉，不留内存
+            self._art_cache_key = key
+            self._art_cache_im = canvas_im
+            return canvas_im
+        except Exception:
+            return None
+
+    def _clear_art(self):
+        """清空底图画布（关掉插画 / 画不出来时）。"""
+        c = getattr(self, "art_canvas", None)
+        if c is not None:
+            try:
+                if c.winfo_exists():
+                    c.delete("all")
+                    c.configure(bg=self.BG)
+            except Exception:
+                pass
+        self._art_item = None
+        self._art_photo = None
+        self._art_key = None
+
+    def _draw_art_bg(self, force=False):
+        """按宽度铺满、底边对齐视口，上沿渐隐到主题底色（不能出现硬切线）。
+
+        换图时只在原有画布 item 上换 image，不 delete 再 create，
+        否则中间会有一帧空白，看起来就是「一闪」。
+        """
+        self._art_job = None
+        c = getattr(self, "art_canvas", None)
+        if c is None:
+            return
+        try:
+            if not c.winfo_exists():
+                return
+        except Exception:
+            return
+        cw, ch, _total, off = self._art_viewport()
+        # 底部透气区随视口高度伸缩：窗口拉得比内容还高时补足，让插画铺满整窗；
+        # 窗口缩回来时再收到基准 220。_art_viewport 的 ch 已被夹到内容高，
+        # 所以这里必须用 scroll_canvas 的真实高度来算。
+        gap = getattr(self, "_art_gap", None)
+        try:
+            vp_h = max(1, int(self.scroll_canvas.winfo_height()))
+        except Exception:
+            vp_h = ch
+        if gap is not None:
+            try:
+                if not gap.winfo_manager():          # 意外被摘掉时补回来
+                    gap.pack(side="bottom", fill="x")
+                    self.content.update_idletasks()
+                    _total = self.content.winfo_height()
+                other = max(0, _total - int(gap.winfo_height()))
+                want = max(ART_BOTTOM_GAP, int(vp_h - other))
+                if int(gap.cget("height")) != want:
+                    gap.configure(height=want)
+                    self.scroll_canvas.update_idletasks()
+                    cw, ch, _total, off = self._art_viewport()
+            except Exception:
+                pass
+        try:
+            c.place_configure(x=0, y=off, relwidth=0, width=cw, height=ch)
+        except Exception:
+            pass
+        if (not self.cfg.get("bg_art", True)) or ch < 60 or cw < 80:
+            self._clear_art()
+            return
+        key = (self.theme["name"], cw, ch, self.BG)
+        if not force and key == self._art_key and self._art_item is not None:
+            return
+        im = self._art_compose(cw, ch)
+        if im is None:
+            self._clear_art()
+            return
+        try:
+            from PIL import ImageTk
+            photo = ImageTk.PhotoImage(im)      # 先备好新图，再一次性换上去
+            self._art_photo = photo
+            try:
+                c.configure(bg=self.BG)
+                if self._art_item is None:
+                    self._art_item = c.create_image(0, 0, anchor="nw", image=photo)
+                else:
+                    c.itemconfigure(self._art_item, image=photo)
+            except Exception:
+                self._art_item = c.create_image(0, 0, anchor="nw", image=photo)
+            self._art_key = key
+        except Exception:
+            self._clear_art()
+
+    def _on_scroll_set(self, first, last):
+        """内容装得下就收起滚动条（界面干净），装不下才露出来并重绘滑块。"""
+        try:
+            self._sb_first, self._sb_last = float(first), float(last)
+            self._sync_art_bg()          # 底图钉在窗口上，跟着滚动偏移反向补偿
+            need = not (self._sb_first <= 0.0 and self._sb_last >= 1.0)
+            shown = bool(self.scrollbar.winfo_manager())
+            if need and not shown:
+                self.scrollbar.grid(row=0, column=1, sticky="ns")
+            elif not need and shown:
+                self.scrollbar.grid_remove()
+            if need:
+                self._sb_paint()
+        except Exception:
+            pass
+
+    def _sb_paint(self, hover=None):
+        """画滑块：默认一档浅色，鼠标移上去加深，宽度贴着右侧 3px 内缩。"""
+        c = getattr(self, "scrollbar", None)
+        if c is None:
+            return
+        if hover is not None:
+            self._sb_hover = hover
+        try:
+            c.delete("all")
+            h = int(c.winfo_height())
+            if h < 20:
+                return
+            first, last = self._sb_first, self._sb_last
+            span = max(0.02, last - first)
+            y0 = int(round(first * h))
+            y1 = int(round(last * h))
+            if y1 - y0 < 28:
+                y1 = min(h, y0 + 28)
+                y0 = max(0, y1 - 28)
+            col = self.CORAL if self._sb_hover else self.FAINT
+            c.create_rectangle(3, y0 + 1, 8, y1 - 1, fill=col, outline="")
+        except Exception:
+            pass
+
+    def _sb_press(self, e):
+        """按在滑块上开始拖；按在空白处直接把视图跳过去。"""
+        try:
+            h = max(1, int(self.scrollbar.winfo_height()))
+            y0 = int(round(self._sb_first * h))
+            y1 = int(round(self._sb_last * h))
+            if y1 - y0 < 28:
+                y1 = min(h, y0 + 28)
+                y0 = max(0, y1 - 28)
+            if y0 <= e.y <= y1:
+                self._sb_grab = (e.y, self._sb_first)
+            else:
+                span = max(0.02, self._sb_last - self._sb_first)
+                frac = max(0.0, min(1.0 - span, (e.y - (y1 - y0) / 2.0) / h))
+                self.scroll_canvas.yview_moveto(frac)
+                self._sb_grab = (e.y, self._sb_first)
+        except Exception:
+            self._sb_grab = None
+
+    def _sb_drag(self, e):
+        if not self._sb_grab:
+            return
+        try:
+            h = max(1, int(self.scrollbar.winfo_height()))
+            y0, f0 = self._sb_grab
+            span = max(0.02, self._sb_last - self._sb_first)
+            frac = f0 + (e.y - y0) / float(h)
+            self.scroll_canvas.yview_moveto(max(0.0, min(1.0 - span, frac)))
+        except Exception:
+            pass
+
+    def _sb_release(self, _e=None):
+        self._sb_grab = None
+
     def _draw_ring(self, frac, color, main, sub):
         """进度环已移除，只保留裸时钟（Tk 的 arc 在极小 extent 会画成整圈）。"""
         try:
@@ -2406,18 +4268,32 @@ class FocusGuard:
             pass
 
     def _draw_tomatoes(self, n, force=False):
-        if not force and n == getattr(self, "_last_tomato_n", None):
+        """番茄点阵 + 今日目标进度。
+
+        有目标时点阵按目标画（超出 9 个封顶），没目标时沿用旧的 9 点阵；
+        已达的点实心主色、未达的空心 TRACK。文案在有目标时显示「2 / 4」。
+        """
+        goal = _cfg_int(self.cfg, "pomo_goal", 4, 0, 20)
+        key = (n, goal)
+        if not force and key == getattr(self, "_last_tomato_n", None):
             return
-        self._last_tomato_n = n
+        self._last_tomato_n = key
         c = self.tomato_c
         c.delete("all")
-        shown = min(n, 8)
-        for i in range(8):
-            x = 2 + i * 14
-            c.create_oval(x, 3, x + 8, 11,
+        slots = min(goal if goal > 0 else 9, 9)
+        slots = max(1, slots)
+        shown = min(n, slots)
+        left, dot, width = 2.0, 8.0, 116.0
+        step = 0.0 if slots <= 1 else (width - 2 * left - dot) / (slots - 1)
+        for i in range(slots):
+            x = left + i * step
+            c.create_oval(x, 3, x + dot, 11,
                           fill=(self.CORAL if i < shown else self.TRACK), outline="")
-        self.lbl_tomato_n.configure(
-            text=(tr("%d 个") % n) if n <= 8 else (tr("8 + %d 个") % (n - 8)))
+        if goal > 0:
+            self.lbl_tomato_n.configure(text="%d / %d" % (n, goal))
+        else:
+            self.lbl_tomato_n.configure(
+                text=(tr("%d 个") % n) if n <= 8 else (tr("8 + %d 个") % (n - 8)))
 
     def _draw_timer(self):
         now = time.monotonic()
@@ -2427,15 +4303,28 @@ class FocusGuard:
         has_streak = ((self.streak_frozen is not None and self.streak_frozen > 0)
                       or self.study_since is not None)
         span = self.pomo_focus_sec or 1500
+        # 时钟显示：elapsed / remaining。番茄未启用时 remaining 静默回落已用时间，
+        # 不给灰选项、不给空状态（用户切回番茄后仍按原选择显示）。
+        clock_mode = str(self.cfg.get("clock_mode", "elapsed"))
+        if clock_mode not in CLOCK_MODES:
+            clock_mode = "elapsed"
         if self.pomo_enabled and self.pomo_phase == "break":
-            left = max(0, self.pomo_break_sec - self.pomo_elapsed)
             frac = self.pomo_elapsed / self.pomo_break_sec
-            main, sub, color = fmt_clock(left), tr("休息 · 剩余"), self.TEAL
+            if clock_mode == "remaining":
+                left = max(0, self.pomo_break_sec - self.pomo_elapsed)
+                main, sub = self._clock_span(left), tr("休息 · 剩余")
+            else:
+                main, sub = self._clock_span(self.pomo_elapsed), tr("休息 · 已用")
+            color = self.TEAL
             phase = tr("番茄钟 · 休息中")
         elif self.pomo_enabled:
-            left = max(0, self.pomo_focus_sec - self.pomo_elapsed)
             frac = self.pomo_elapsed / self.pomo_focus_sec
-            main, sub, color = fmt_clock(left), tr("专注 · 剩余"), self.CORAL
+            if clock_mode == "remaining":
+                left = max(0, self.pomo_focus_sec - self.pomo_elapsed)
+                main, sub = self._clock_span(left), tr("专注 · 剩余")
+            else:
+                main, sub = self._clock_span(self.pomo_elapsed), tr("专注 · 已用")
+            color = self.CORAL
             phase = tr("番茄钟 · 专注中")
         else:
             # 未进入专注时显示「本次守护」有效运行时长（排除暂停）
@@ -2511,24 +4400,42 @@ class FocusGuard:
             pass
 
     def _paint_banner(self, w):
-        """重绘品牌条右下角的装饰弧线（纯装饰，不承载信息）。"""
+        """重绘品牌条右下角的装饰弧线（纯装饰，不承载信息）。
+
+        弧线颜色跟着卡片色走，拖不透明度时要重算；但只改图元颜色，
+        不 delete 再 create——那样每 90ms 会闪一帧空白。
+        """
         c = getattr(self, "banner_decor", None)
         if c is None:
             return
         try:
-            c.delete("all")
             soft = soft_accent(self.CORAL, self.CARD, light=0.76, dark=0.42)
             mid = soft_accent(self.CORAL, self.CARD, light=0.88, dark=0.58)
-            c.create_arc(-40, -20, 150, 170, start=200, extent=100,
-                         style="arc", outline=soft, width=18)
-            c.create_arc(10, 10, 130, 130, start=200, extent=90,
-                         style="arc", outline=mid, width=6)
-            c.create_oval(150, 4, 158, 12, fill=mix(self.CORAL, self.CARD, 0.55),
-                          outline="")
-            c.create_oval(168, 20, 173, 25, fill=mix(self.CORAL, self.CARD, 0.75),
-                          outline="")
+            dot1 = mix(self.CORAL, self.CARD, 0.55)
+            dot2 = mix(self.CORAL, self.CARD, 0.75)
+            ids = getattr(self, "_banner_ids", None)
+            if ids and getattr(self, "_banner_cv", None) is c:
+                try:
+                    c.itemconfigure(ids[0], outline=soft)
+                    c.itemconfigure(ids[1], outline=mid)
+                    c.itemconfigure(ids[2], fill=dot1)
+                    c.itemconfigure(ids[3], fill=dot2)
+                    return
+                except Exception:
+                    pass
+            c.delete("all")
+            self._banner_ids = [
+                c.create_arc(-40, -20, 150, 170, start=200, extent=100,
+                             style="arc", outline=soft, width=18),
+                c.create_arc(10, 10, 130, 130, start=200, extent=90,
+                             style="arc", outline=mid, width=6),
+                c.create_oval(150, 4, 158, 12, fill=dot1, outline=""),
+                c.create_oval(168, 20, 173, 25, fill=dot2, outline=""),
+            ]
+            self._banner_cv = c
         except Exception:
-            pass
+            self._banner_ids = None
+            self._banner_cv = None
 
     def _on_banner_resize(self, event):
         """拖动窗口时防抖重绘横幅，并让长文本随宽度换行。"""
@@ -2563,20 +4470,43 @@ class FocusGuard:
         self.pomo_phase = "focus"
         self.pomo_elapsed = 0.0
         try:
-            self.lbl_pomo_hint.configure(
-                text=tr("到点提醒 · 休息免打扰") if self.pomo_enabled
-                else tr("关闭时只计时，不打断"))
+            self.lbl_pomo_hint.configure(text=self._pomo_hint_text(False))
         except Exception:
             pass
+        self._fit_pomo_band()
         self.trace(tr("番茄钟周期：") + (tr("开启") if self.pomo_enabled else tr("停用")))
         self._draw_timer()
 
-    def on_pomo_change(self):
+    def _pomo_commit(self, var, lo, hi, cur_sec):
+        """把输入框内容落成分钟数：空串 / 非数字 / 越界一律夹紧并回填。
+
+        只在这里（回车、失焦、点箭头）校验并回写；打字过程中不绑定任何按键，
+        否则夹紧会把光标顶走。
+        """
         try:
-            f = max(1, min(120, int(self.focus_min_var.get())))
-            b = max(1, min(60, int(self.break_min_var.get())))
-        except (ValueError, tk.TclError):
-            return
+            raw = str(var.get()).strip()
+        except tk.TclError:
+            raw = ""
+        try:
+            v = int(raw)
+        except (TypeError, ValueError):
+            v = None
+        v = max(lo, min(hi, v if v is not None else cur_sec // 60))
+        if raw != str(v):
+            try:
+                var.set(str(v))
+            except tk.TclError:
+                pass
+        return v
+
+    def _on_pomo_enter(self, _event=None):
+        """回车 / 小键盘回车：提交并吃掉事件（避免触发默认行为）。"""
+        self.on_pomo_change()
+        return "break"
+
+    def on_pomo_change(self):
+        f = self._pomo_commit(self.focus_min_var, 1, 120, self.pomo_focus_sec)
+        b = self._pomo_commit(self.break_min_var, 1, 60, self.pomo_break_sec)
         self.pomo_focus_sec, self.pomo_break_sec = f * 60, b * 60
         self.cfg["pomo_focus_min"], self.cfg["pomo_break_min"] = f, b
         save_config(self.cfg)
@@ -2639,7 +4569,7 @@ class FocusGuard:
         self.pomo_elapsed = 0.0
         log_event("pomo_break_start", "", self.pomo_focus_sec)
         self.trace(tr("完成 1 个番茄，进入 %d 分钟休息") % (self.pomo_break_sec // 60))
-        beep()
+        self._beep()
         self._pomo_notice(tr("专注完成"), tr("完成 1 个番茄。\n休息 %d 分钟，期间不判定分心。")
                           % (self.pomo_break_sec // 60))
 
@@ -2648,7 +4578,7 @@ class FocusGuard:
         self.pomo_elapsed = 0.0
         log_event("pomo_focus_start", "", 0)
         self.trace(tr("休息结束，开始下一个番茄"))
-        beep()
+        self._beep()
         self._pomo_notice(tr("休息结束"), tr("开始下一个专注时段吧。"))
 
     def _tk_error(self, exc, val, tb):
@@ -2665,8 +4595,10 @@ class FocusGuard:
         """底部状态统一由计时链刷新，避免 trace 与计时互相覆盖。"""
         try:
             msg = getattr(self, "_last_trace", "") or tr("日志：focus_log.csv")
-            if len(msg) > 24:
-                msg = msg[:24] + "…"
+            # 原来截到 24 字，中文启动提示会在「点「开始专注」」中间断掉、括号还开着。
+            # 放宽到 34 字，常见提示能完整说完；再长才省略。
+            if len(msg) > 34:
+                msg = msg[:34] + "…"
             self.lbl_footer.configure(
                 text=tr("%s   ·   已运行 %s") % (msg, fmt_clock(self.watch_elapsed)))
         except Exception:
@@ -2841,7 +4773,7 @@ class FocusGuard:
                 self.show_popup(d)
 
     def _apply_state_style(self):
-        """状态胶囊：浅色底 + 同色圆点 + 左侧 4px 色条。"""
+        """状态胶囊：浅色底 + 同色圆点。"""
         try:
             color = getattr(self, "_state_color", self.GREEN)
             soft = soft_accent(color, self.CARD, light=0.86, dark=0.74)
@@ -2849,7 +4781,6 @@ class FocusGuard:
             self.lbl_state.configure(bg=soft, fg=self.INK)
             self.state_dot.configure(bg=soft)
             self.state_dot.itemconfigure("dot", fill=color)
-            self.state_bar.configure(bg=color)
         except Exception:
             pass
 
@@ -2879,11 +4810,47 @@ class FocusGuard:
         self.last_state, self.last_reason = text, reason
 
     # ---------------- 弹窗 ----------------
+    def _alert_key(self):
+        """提醒冷却的分组键：优先进程名，拿不到时退回窗口标题。"""
+        try:
+            key = self.safe(self.distract_app).strip().lower()
+        except Exception:
+            key = ""
+        if not key:
+            info = self.distract_info or self.last_external or {}
+            key = str(info.get("proc") or info.get("title") or "").strip().lower()
+        return key or "?"
+
+    def _alert_cooling(self):
+        """同一窗口在冷却期内再次分心：直接不弹（不计数、不写日志、不响铃）。
+
+        分心时长照常累计——冷却只是减少打扰，不是停止计时。
+        """
+        if not bool(self.cfg.get("alert_cooldown", False)):
+            return False          # 总开关关掉：每次分心都弹，不做任何抑制
+        key = self._alert_key()
+        now = time.monotonic()
+        cool = max(0, _cfg_int(self.cfg, "alert_cooldown_min", 5, 1, 30)) * 60.0
+        if cool <= 0:
+            return False
+        last = self._alert_last.get(key)
+        if last is not None and now - last < cool:
+            return True
+        # 顺手清理过期条目，长跑一天也不会把字典撑大
+        if len(self._alert_last) > 64:
+            for k, t in list(self._alert_last.items()):
+                if now - t >= cool:
+                    self._alert_last.pop(k, None)
+        return False
+
     def show_popup(self, dur):
+        if self._alert_cooling():
+            return
+        self._alert_last[self._alert_key()] = time.monotonic()
         self.stat_popups += 1
         log_event("popup", self.distract_app, dur)
         self.trace(tr("分心 %s，弹窗拉回") % fmt_dur(dur))
-        beep()
+        self._beep()
 
         t = self.theme
         win = tk.Toplevel(self.root)
@@ -4065,6 +6032,12 @@ class FocusGuard:
                 self.study_since = ((now - self.streak_frozen)
                                     if self.streak_frozen > 0 else None)
                 self.streak_frozen = None
+            # 「开始专注后最小化」：让人真的离开界面去干活，命令行调试模式不生效
+            if self.cfg.get("start_minimized") and not self.auto_stop:
+                try:
+                    self.root.after(220, self.root.iconify)
+                except Exception:
+                    pass
         try:
             self.lbl_state.configure(
                 text=(tr("已暂停") if self.paused else tr("守护中")),
@@ -4244,6 +6217,26 @@ def run_selftest():
     except Exception as e:
         check("语言切换自检", False, repr(e))
         set_lang("zh")
+
+    # 底部插画：六套主题的图都要在、且能被 PIL 解开（打包后最容易漏的就是这批）
+    try:
+        from PIL import Image as _Img
+        missing, broken = [], []
+        for _k in THEME_ORDER:
+            _fn = BG_ART_FILES.get(_k)
+            _p = os.path.join(BG_ART_DIR, _fn) if _fn else ""
+            if not _p or not os.path.isfile(_p):
+                missing.append(_k)
+                continue
+            try:
+                with _Img.open(_p) as _im:
+                    _im.verify()
+            except Exception:
+                broken.append(_k)
+        check("六套主题插画齐全", not missing, missing)
+        check("插画文件可解码", not broken, broken)
+    except Exception as e:
+        check("插画资源自检", False, repr(e))
 
     # 路径可写
     check("程序目录可写", _dir_writable(APP_DIR))
