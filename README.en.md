@@ -242,10 +242,16 @@ FocusGuard/
 ├── docs/guide_body_en.html  body source of the English guide
 ├── tools/
 │   ├── sync_manual.py    HTML → manual.py / manual_en.py sync script
-│   └── build_guide_en.py reuses the Chinese layout to build the English guide
+│   ├── build_guide_en.py reuses the Chinese layout to build the English guide
+│   ├── shoot_screenshots.py  regenerates the images in docs/screenshots/
+│   └── ui_clip_test.py / ui_lang_test.py  text-clipping and language regression tests
 ├── assets/
 │   ├── banner.png        header illustration
-│   └── tomato_badge.png  pomodoro badge
+│   ├── tomato_badge.png  pomodoro badge
+│   └── backgrounds/      backdrop illustration per theme (required at runtime)
+├── docs/
+│   └── screenshots/      Chinese and English UI shots used by the README and releases
+├── .github/workflows/    CI: selftest and compile check on every push
 ├── focus_guard.ico       application icon
 ├── start_focus_guard.bat source launcher (no console, skips the Store stub)
 ├── build_exe.bat         one-click EXE build

@@ -241,10 +241,16 @@ FocusGuard/
 ├── README.en.md          English README
 ├── tools/
 │   ├── sync_manual.py    HTML → manual.py / manual_en.py 同步脚本
-│   └── build_guide_en.py 复用中文版样式，生成 guide_en.html
+│   ├── build_guide_en.py 复用中文版样式，生成 guide_en.html
+│   ├── shoot_screenshots.py  重新生成 docs/screenshots/ 里的截图
+│   └── ui_clip_test.py / ui_lang_test.py  文字截断与中英切换回归测试
 ├── assets/
 │   ├── banner.png        顶部插画
-│   └── tomato_badge.png  番茄徽标
+│   ├── tomato_badge.png  番茄徽标
+│   └── backgrounds/      六套主题的背景插画（运行必需）
+├── docs/
+│   └── screenshots/      README 与 Release 用的中英界面截图
+├── .github/workflows/    CI：每次推送跑自检与编译检查
 ├── focus_guard.ico       程序图标
 ├── start_focus_guard.bat 源码版启动器（无黑框，跳过商店假 python）
 ├── build_exe.bat         一键构建 EXE
