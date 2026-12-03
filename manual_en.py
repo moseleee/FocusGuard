@@ -239,7 +239,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
 
 <main>
   <header class="hero">
-    <div class="eyebrow">A local focus watchdog for Windows</div>
+    <div class="eyebrow">A local focus guard for Windows</div>
     <h1>Focus Guard — Guide</h1>
     <p>It does one thing: when you leave your study window for more than five seconds, it pulls you back. Everything runs on your machine — no screenshots, no OCR, no network, no upload.</p>
     <div class="meta">
@@ -347,7 +347,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
       <li>When the break ends, another beep and the next focus block starts automatically.</li>
       <li>The countdown follows wall-clock time, so it keeps ticking even if you are reading in another window.</li>
     </ul>
-    <div class="warn">The pomodoro only advances while the watchdog is running. Pressing Pause freezes it too.</div>
+    <div class="warn">The pomodoro only advances while Focus Guard is running. Pressing Pause freezes it too.</div>
   </section>
 
   <section id="s7">
@@ -384,7 +384,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
       </div>
       <div class="card">
         <h3>Focus mode</h3>
-        <p>You lock one window. Anything else counts as distraction. If that window closes, the watchdog pauses and tells you instead of spamming you.</p>
+        <p>You lock one window. Anything else counts as distraction. If that window closes, Focus Guard pauses and tells you instead of spamming you.</p>
       </div>
     </div>
     <p>To lock a target: stay on the window for a few seconds, then press <b>Lock last window</b>; or press <b>Change…</b> and pick from the list of visible windows. <b>Clear</b> returns to smart mode.</p>
@@ -427,7 +427,7 @@ hr{border:0;border-top:1px solid var(--border);margin:22px 0}
       <tbody>
         <tr><td>Date / Time</td><td>When the session started and ended. Cross-midnight sessions are shown as “23:50→next day 00:10”.</td></tr>
         <tr><td>Tag</td><td>The session tag, if one was selected.</td></tr>
-        <tr><td>Focus / Watch</td><td>Study time versus total time with the watchdog running.</td></tr>
+        <tr><td>Focus / Watch</td><td>Study time versus total time with Focus Guard running.</td></tr>
         <tr><td>Distracted</td><td>Total time judged as distraction in that session.</td></tr>
         <tr><td>Tomatoes / Note / Source</td><td>Pomodoro count, your note, and whether the record was automatic or added by hand.</td></tr>
       </tbody>

@@ -8,7 +8,7 @@
 
 [中文说明](README.md) · **English**
 
-> A local focus watchdog for Windows. It reads nothing but the title and process name of the foreground window — switch to anything else for more than 5 seconds and a topmost card appears in the middle of the screen to pull you back.
+> A local focus guard for Windows. It reads nothing but the title and process name of the foreground window — switch to anything else for more than 5 seconds and a topmost card appears in the middle of the screen to pull you back.
 
 **No screenshots · No OCR · No network · No uploads · No telemetry**
 
